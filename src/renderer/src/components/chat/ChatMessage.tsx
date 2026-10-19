@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo } from 'react'
 import { Bot, Copy, Check, Eye } from 'lucide-react'
-import type { ChatMessage as ChatMessageType } from '@shared/types'
+import type { ChatMessage as ChatMessageType, SourceRef } from '@shared/types'
 import { MarkdownView } from './MarkdownView'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
@@ -14,9 +14,33 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
   const [copied, setCopied] = useState(false)
   const isStreaming = useChatStore((s) => s.isStreaming)
   const send = useChatStore((s) => s.send)
-  const openFile = useWorkspaceStore((s) => s.openFile)
+  const jumpToSource = useWorkspaceStore((s) => s.jumpToSource)
 
   const isUser = message.role === 'user'
+
+  // Xác định các nguồn được trích theo thứ tự xuất hiện trong nội dung
+  const citedCodes = useMemo(() => {
+    if (!message.sources || message.sources.length === 0) return []
+    const matches = Array.from(message.content.matchAll(/\[(C\d+)\]/g))
+    const codes: string[] = []
+    for (const m of matches) {
+      const code = m[1]
+      if (!codes.includes(code)) {
+        codes.push(code)
+      }
+    }
+    return codes
+  }, [message.content, message.sources])
+
+  const citedSources = useMemo(() => {
+    if (!message.sources) return []
+    if (citedCodes.length === 0) return []
+    const map = new Map(message.sources.map((s) => [s.ref, s]))
+    return citedCodes.map((code) => map.get(code)).filter((s): s is SourceRef => Boolean(s))
+  }, [message.sources, citedCodes])
+
+  const displaySources = citedSources.length > 0 ? citedSources : message.sources || []
+  const sourcesLabel = citedSources.length > 0 ? 'Nguồn:' : 'Nguồn tham khảo:'
 
   const handleCopy = (): void => {
     void navigator.clipboard.writeText(message.content)
@@ -99,10 +123,10 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
             boxShadow: '0 1px 4px rgba(0, 0, 0, 0.2)'
           }}
         >
-          <MarkdownView content={message.content} />
+          <MarkdownView content={message.content} sources={message.sources} />
 
           {/* Trích dẫn tài liệu (Sources) */}
-          {message.sources && message.sources.length > 0 && (
+          {displaySources.length > 0 && (
             <div
               style={{
                 marginTop: '12px',
@@ -110,6 +134,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
                 borderTop: '1px solid var(--border)',
                 display: 'flex',
                 flexWrap: 'wrap',
+                alignItems: 'center',
                 gap: '6px'
               }}
             >
@@ -121,40 +146,56 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
                   marginRight: '2px'
                 }}
               >
-                Nguồn:
+                {sourcesLabel}
               </span>
-              {message.sources.map((src) => (
-                <button
-                  key={src.ref}
-                  type="button"
-                  title={`${src.fileName} (${src.label}):\n"${src.snippet}"`}
-                  onClick={() => openFile(src.fileId)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    background: 'var(--bg-hover)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '12px',
-                    padding: '2px 8px',
-                    fontSize: '11px',
-                    color: 'var(--accent)',
-                    cursor: 'pointer',
-                    transition: 'all 0.1s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = 'var(--accent)'
-                    e.currentTarget.style.background = 'var(--bg-active)'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = 'var(--border)'
-                    e.currentTarget.style.background = 'var(--bg-hover)'
-                  }}
-                >
-                  <span style={{ fontWeight: 600 }}>[{src.ref}]</span>
-                  <span>{src.label}</span>
-                </button>
-              ))}
+              {displaySources.map((src) => {
+                const num = src.ref.replace(/^C/, '')
+                return (
+                  <button
+                    key={src.ref}
+                    type="button"
+                    title={`${src.fileName} (${src.label}):\n"${src.snippet}"`}
+                    onClick={() => jumpToSource(src)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      background: 'var(--bg-hover)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '12px',
+                      padding: '2px 8px',
+                      fontSize: '11px',
+                      color: 'var(--accent)',
+                      cursor: 'pointer',
+                      transition: 'all 0.1s ease',
+                      maxWidth: '100%'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--accent)'
+                      e.currentTarget.style.background = 'var(--bg-active)'
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--border)'
+                      e.currentTarget.style.background = 'var(--bg-hover)'
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{num}</span>
+                    <span style={{ opacity: 0.5 }}>·</span>
+                    <span
+                      style={{
+                        maxWidth: '120px',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {src.fileName}
+                    </span>
+                    <span style={{ opacity: 0.5 }}>·</span>
+                    <span>{src.label}</span>
+                  </button>
+                )
+              })}
             </div>
           )}
 

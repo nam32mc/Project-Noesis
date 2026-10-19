@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { ipc } from '../../lib/ipc'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 
 interface PptxSlide {
   index: number
@@ -14,6 +15,10 @@ interface PptxViewerProps {
 }
 
 export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const pendingJump = useWorkspaceStore((s) => s.pendingJump)
+  const clearJump = useWorkspaceStore((s) => s.clearJump)
+
   const [slides, setSlides] = useState<PptxSlide[]>([])
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
@@ -41,6 +46,30 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
       loadPptx()
     }
   }, [active, loadPptx])
+
+  // Xử lý pendingJump: highlight slide và scroll vào giữa màn hình
+  useEffect(() => {
+    if (!active || slides.length === 0 || !containerRef.current) return
+    if (!pendingJump || pendingJump.fileId !== fileId) return
+    if (pendingJump.locator.kind !== 'pptx') return
+
+    const { slide } = pendingJump.locator
+
+    // Xóa các highlight cũ
+    const oldHls = containerRef.current.querySelectorAll('.hl')
+    oldHls.forEach((el) => el.classList.remove('hl'))
+
+    const targetSlide = containerRef.current.querySelector(
+      `[data-slide="${slide}"]`
+    ) as HTMLElement | null
+
+    if (targetSlide) {
+      targetSlide.classList.add('hl')
+      targetSlide.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+
+    clearJump()
+  }, [pendingJump, slides, active, fileId, clearJump])
 
   if (loading) {
     return (
@@ -104,6 +133,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
 
   return (
     <div
+      ref={containerRef}
       style={{
         height: '100%',
         overflowY: 'auto',

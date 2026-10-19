@@ -87,3 +87,68 @@ textarea {
     opacity: 0;
   }
 }
+
+@keyframes bboxPulse {
+  0% {
+    opacity: 0.2;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+}
+
+.bbox {
+  position: absolute;
+  background: var(--highlight);
+  outline: 1.5px solid var(--highlight-border);
+  border-radius: 2px;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  animation: bboxPulse 1.2s ease-out 2;
+}
+
+.docx-page .hl {
+  background: rgba(255, 213, 0, 0.45) !important;
+  outline: 2px solid var(--highlight-border) !important;
+  border-radius: 2px;
+  transition: background-color 0.3s ease;
+}
+
+div[data-slide].hl {
+  outline: 3px solid var(--highlight-border) !important;
+  box-shadow: 0 0 16px rgba(255, 213, 0, 0.6) !important;
+  background-color: #fffdf0 !important;
+  transition: all 0.3s ease;
+}
+
+.citation-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  margin: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(14, 99, 156, 0.15);
+  border: 1px solid rgba(14, 99, 156, 0.3);
+  border-radius: 4px;
+  cursor: pointer;
+  vertical-align: baseline;
+  line-height: 1;
+  transition: all 0.15s ease;
+}
+
+.citation-tag:hover {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}

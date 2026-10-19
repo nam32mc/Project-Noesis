@@ -13,6 +13,9 @@ import {
 } from 'lucide-react'
 import { ipc } from '../../lib/ipc'
 import { PdfPage } from './PdfPage'
+import { BBoxOverlay } from './BBoxOverlay'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
+import type { Rect } from '@shared/types'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -25,6 +28,9 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
+  const pendingJump = useWorkspaceStore((s) => s.pendingJump)
+  const clearJump = useWorkspaceStore((s) => s.clearJump)
+
   const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([])
   const [scale, setScale] = useState<number>(1.0)
@@ -32,6 +38,10 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
   const [pageInput, setPageInput] = useState<string>('1')
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
+  const [highlight, setHighlight] = useState<{
+    nonce: number
+    pages: { page: number; rects: Rect[] }[]
+  } | null>(null)
   const hasLoadedRef = useRef<boolean>(false)
 
   // Nạp tài liệu khi tab active lần đầu
@@ -89,6 +99,45 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
       setPageInput(String(pageNum))
     }
   }, [])
+
+  // Xử lý pendingJump: cuộn tới trang và vị trí bounding box, kích hoạt overlay
+  useEffect(() => {
+    if (!active || !doc || sizes.length === 0) return
+    if (!pendingJump || pendingJump.fileId !== fileId) return
+    if (pendingJump.locator.kind !== 'pdf') return
+
+    const { pages } = pendingJump.locator
+    const first = pages[0]
+    const jumpNonce = pendingJump.nonce
+
+    if (first) {
+      scrollToPage(first.page)
+
+      const timer = setTimeout(() => {
+        const pageEl = scrollRef.current?.querySelector(
+          `[data-page="${first.page}"]`
+        ) as HTMLElement | null
+        if (pageEl && first.rects.length > 0 && scrollRef.current) {
+          const firstRect = first.rects[0]
+          const targetY = pageEl.offsetTop + firstRect.y * pageEl.offsetHeight - 80
+          scrollRef.current.scrollTo({
+            top: Math.max(0, targetY),
+            behavior: 'smooth'
+          })
+        }
+        setHighlight({
+          nonce: jumpNonce,
+          pages
+        })
+      }, 70)
+
+      clearJump()
+      return () => clearTimeout(timer)
+    }
+
+    clearJump()
+    return undefined
+  }, [pendingJump, doc, sizes, active, fileId, scrollToPage, clearJump])
 
   const handleZoom = (delta: number): void => {
     setScale((prev) => {
@@ -427,7 +476,14 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
         {Array.from({ length: doc.numPages }, (_, i) => {
           const pageNum = i + 1
           const size = sizes[i] || { w: 600, h: 800 }
-          return <PdfPage key={pageNum} doc={doc} pageNum={pageNum} size={size} scale={scale} />
+          const pageHighlight = highlight?.pages.find((p) => p.page === pageNum)
+          return (
+            <PdfPage key={pageNum} doc={doc} pageNum={pageNum} size={size} scale={scale}>
+              {pageHighlight && pageHighlight.rects.length > 0 && (
+                <BBoxOverlay rects={pageHighlight.rects} nonce={highlight!.nonce} />
+              )}
+            </PdfPage>
+          )
         })}
       </div>
     </div>

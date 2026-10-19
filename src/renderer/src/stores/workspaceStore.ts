@@ -1,13 +1,20 @@
 import { create } from 'zustand'
 import { ipc } from '../lib/ipc'
-import type { Workspace, FileEntry, IndexProgress } from '@shared/types'
+import type { Workspace, FileEntry, IndexProgress, SourceRef, Locator } from '@shared/types'
+import { useUiStore } from './uiStore'
+
+export interface PendingJump {
+  fileId: string
+  locator: Locator
+  nonce: number
+}
 
 interface WorkspaceState {
   workspace: Workspace | null
   files: FileEntry[]
   openTabs: { fileId: string }[]
   activeFileId: string | null
-  pendingJump: unknown | null
+  pendingJump: PendingJump | null
   isLoading: boolean
   indexProgress: IndexProgress | null
   isIndexing: boolean
@@ -16,7 +23,8 @@ interface WorkspaceState {
   openFile: (fileId: string) => void
   closeTab: (fileId: string) => void
   setActive: (fileId: string) => void
-  setPendingJump: (jump: unknown | null) => void
+  jumpToSource: (src: SourceRef) => void
+  clearJump: () => void
   loadInitial: () => Promise<void>
   startIndexing: (force?: boolean) => Promise<void>
   cancelIndexing: () => Promise<void>
@@ -108,8 +116,30 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ activeFileId: fileId })
   },
 
-  setPendingJump: (pendingJump: unknown | null) => {
-    set({ pendingJump })
+  jumpToSource: (src: SourceRef) => {
+    const { files, openFile } = get()
+    const targetFile = files.find((f) => f.id === src.fileId)
+    if (!targetFile) {
+      useUiStore.getState().addToast('warning', 'Tệp không còn tồn tại')
+      return
+    }
+
+    if (useUiStore.getState().centerView !== 'documents') {
+      useUiStore.getState().setCenterView('documents')
+    }
+
+    openFile(src.fileId)
+    set({
+      pendingJump: {
+        fileId: src.fileId,
+        locator: src.locator,
+        nonce: Date.now()
+      }
+    })
+  },
+
+  clearJump: () => {
+    set({ pendingJump: null })
   },
 
   loadInitial: async () => {

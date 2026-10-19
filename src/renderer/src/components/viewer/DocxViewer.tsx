@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import DOMPurify from 'dompurify'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { ipc } from '../../lib/ipc'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 
 interface DocxViewerProps {
   fileId: string
@@ -9,6 +10,10 @@ interface DocxViewerProps {
 }
 
 export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const pendingJump = useWorkspaceStore((s) => s.pendingJump)
+  const clearJump = useWorkspaceStore((s) => s.clearJump)
+
   const [html, setHtml] = useState<string | null>(null)
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
@@ -37,6 +42,37 @@ export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
       loadDocx()
     }
   }, [active, loadDocx])
+
+  // Xử lý pendingJump: highlight các đoạn data-block và scroll tới đoạn đầu tiên
+  useEffect(() => {
+    if (!active || !html || !containerRef.current) return
+    if (!pendingJump || pendingJump.fileId !== fileId) return
+    if (pendingJump.locator.kind !== 'docx') return
+
+    const { blockIdxs } = pendingJump.locator
+
+    // Xóa các highlight .hl cũ
+    const oldHls = containerRef.current.querySelectorAll('.hl')
+    oldHls.forEach((el) => el.classList.remove('hl'))
+
+    let firstEl: HTMLElement | null = null
+
+    for (const idx of blockIdxs) {
+      const el = containerRef.current.querySelector(`[data-block="${idx}"]`) as HTMLElement | null
+      if (el) {
+        el.classList.add('hl')
+        if (!firstEl) {
+          firstEl = el
+        }
+      }
+    }
+
+    if (firstEl) {
+      firstEl.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+
+    clearJump()
+  }, [pendingJump, html, active, fileId, clearJump])
 
   if (loading) {
     return (
@@ -100,6 +136,7 @@ export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
 
   return (
     <div
+      ref={containerRef}
       style={{
         height: '100%',
         overflowY: 'auto',

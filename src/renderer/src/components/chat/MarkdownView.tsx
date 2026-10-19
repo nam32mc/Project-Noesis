@@ -1,16 +1,22 @@
 import React, { useState } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { Check, Copy } from 'lucide-react'
+import type { SourceRef } from '@shared/types'
+import { CitationTag } from './CitationTag'
 
 interface MarkdownViewProps {
   content: string
+  sources?: SourceRef[]
 }
 
-export const MarkdownView: React.FC<MarkdownViewProps> = ({ content }) => {
+const pre = (t: string): string =>
+  t.replace(/\[(C\d+)\]/g, (_m, r: string) => `[${r.slice(1)}](cite:${r})`)
+
+export const MarkdownView: React.FC<MarkdownViewProps> = ({ content, sources }) => {
   return (
     <div
       className="markdown-content"
@@ -78,7 +84,18 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({ content }) => {
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
+        urlTransform={(u) => (u.startsWith('cite:') ? u : defaultUrlTransform(u))}
         components={{
+          a({ href, children }) {
+            if (href?.startsWith('cite:')) {
+              return <CitationTag refId={href.slice(5)} sources={sources} />
+            }
+            return (
+              <a href={href} target="_blank" rel="noreferrer">
+                {children}
+              </a>
+            )
+          },
           code({ className, children, ...props }) {
             const match = /language-(\w+)/.exec(className || '')
             const codeText = String(children).replace(/\n$/, '')
@@ -96,7 +113,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({ content }) => {
           }
         }}
       >
-        {content}
+        {pre(content)}
       </ReactMarkdown>
     </div>
   )

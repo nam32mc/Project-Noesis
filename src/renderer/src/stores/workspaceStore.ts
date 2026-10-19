@@ -59,6 +59,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     } catch (err) {
       console.error('Failed to open workspace folder:', err)
       set({ isLoading: false })
+      useUiStore
+        .getState()
+        .addToast('error', err instanceof Error ? err.message : 'Không thể mở thư mục workspace')
     }
   },
 

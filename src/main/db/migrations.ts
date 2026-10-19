@@ -116,7 +116,41 @@ export const MIGRATIONS: string[] = [
   `
 ]
 
+function checkLegacySchema(db: Database.Database): void {
+  try {
+    const table = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='workspaces'")
+      .get() as { sql: string } | undefined
+
+    if (table && !table.sql.includes('root_path')) {
+      // Schema prototype cũ: bảng workspaces có cột 'path' thay vì 'root_path'
+      // Drop các bảng cũ để migration mới tạo lại chuẩn xác theo claudeplan/02-contracts.md
+      db.exec(`
+        DROP TABLE IF EXISTS chunk_embeddings;
+        DROP TABLE IF EXISTS chunk_vectors;
+        DROP TABLE IF EXISTS chunks_fts;
+        DROP TABLE IF EXISTS quiz_questions;
+        DROP TABLE IF EXISTS quiz_attempts;
+        DROP TABLE IF EXISTS quiz_sessions;
+        DROP TABLE IF EXISTS quizzes;
+        DROP TABLE IF EXISTS chat_messages;
+        DROP TABLE IF EXISTS messages;
+        DROP TABLE IF EXISTS chat_sessions;
+        DROP TABLE IF EXISTS chunks;
+        DROP TABLE IF EXISTS files;
+        DROP TABLE IF EXISTS indexed_files;
+        DROP TABLE IF EXISTS settings;
+        DROP TABLE IF EXISTS workspaces;
+      `)
+      db.pragma('user_version = 0')
+    }
+  } catch {
+    // Bỏ qua nếu có lỗi kiểm tra
+  }
+}
+
 export function migrate(db: Database.Database): void {
+  checkLegacySchema(db)
   const cur = (db.pragma('user_version', { simple: true }) as number) || 0
   for (let v = cur; v < MIGRATIONS.length; v++) {
     db.transaction(() => {

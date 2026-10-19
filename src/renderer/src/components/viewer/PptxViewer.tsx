@@ -6,20 +6,57 @@ import {
   ZoomOut,
   Maximize2,
   Loader2,
-  AlertCircle,
-  Presentation,
-  LayoutList,
-  Layers
+  AlertCircle
 } from 'lucide-react'
-import { init } from 'pptx-preview'
+import { PPTXViewer } from 'pptxviewjs'
 import { ipc } from '../../lib/ipc'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 
-interface SlideMetadata {
-  index: number
-  title: string
-  paragraphs: string[]
-  images?: string[]
+const THUMB_WIDTH = 192
+const THUMB_HEIGHT = 108
+const SIDER_WIDTH = 200
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 3.0
+
+async function waitForCanvasContainer(wrap: HTMLElement): Promise<{ width: number; height: number }> {
+  for (let i = 0; i < 60; i++) {
+    const width = wrap.clientWidth
+    const height = wrap.clientHeight
+    if (width > 0 && height > 0) {
+      return { width, height }
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  }
+  return { width: wrap.clientWidth, height: wrap.clientHeight }
+}
+
+function applyCanvasSize(canvas: HTMLCanvasElement, width: number, height: number): void {
+  canvas.style.width = `${width}px`
+  canvas.style.height = `${height}px`
+}
+
+
+function getStageTransform(zoom: number, pan: { x: number; y: number }): string | undefined {
+  if (zoom === 1 && pan.x === 0 && pan.y === 0) {
+    return undefined
+  }
+  return `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
+}
+
+async function generateThumbnails(viewer: PPTXViewer, count: number): Promise<string[]> {
+  const offscreen = document.createElement('canvas')
+  offscreen.width = THUMB_WIDTH
+  offscreen.height = THUMB_HEIGHT
+  const urls: string[] = []
+  for (let i = 0; i < count; i++) {
+    try {
+      await viewer.renderSlide(i, offscreen)
+      urls.push(offscreen.toDataURL('image/jpeg', 0.85))
+    } catch {
+      urls.push('')
+    }
+  }
+  return urls
 }
 
 interface PptxViewerProps {
@@ -28,236 +65,195 @@ interface PptxViewerProps {
 }
 
 export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
-  const mountRef = useRef<HTMLDivElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const previewerRef = useRef<any>(null)
-  const rawBytesRef = useRef<ArrayBuffer | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const canvasWrapRef = useRef<HTMLDivElement>(null)
+  const viewerRef = useRef<PPTXViewer | null>(null)
+  const thumbRefs = useRef<(HTMLDivElement | null)[]>([])
   const hasLoadedRef = useRef<boolean>(false)
 
   const pendingJump = useWorkspaceStore((s) => s.pendingJump)
   const clearJump = useWorkspaceStore((s) => s.clearJump)
 
-  const [slideCount, setSlideCount] = useState<number>(0)
-  const [currentSlide, setCurrentSlide] = useState<number>(1) // 1-based
-  const [slideInput, setSlideInput] = useState<string>('1')
-  const [scale, setScale] = useState<number>(1.0)
-  const [viewMode, setViewMode] = useState<'list' | 'slide'>('list')
-  const [slidesMeta, setSlidesMeta] = useState<SlideMetadata[]>([])
   const [loading, setLoading] = useState<boolean>(true)
+  const [thumbsLoading, setThumbsLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
-  const [highlightedSlide, setHighlightedSlide] = useState<number | null>(null)
+  const [currentIndex, setCurrentIndex] = useState<number>(0) // 0-based
+  const [slideCount, setSlideCount] = useState<number>(0)
+  const [thumbnails, setThumbnails] = useState<string[]>([])
+  const [slideInput, setSlideInput] = useState<string>('1')
+  const [zoom, setZoom] = useState<number>(1)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [highlightNonce, setHighlightNonce] = useState<number | null>(null)
 
-  // Nạp metadata tiêu đề và ảnh từ parser
-  const loadMetadata = useCallback(async () => {
-    try {
-      const res = await ipc('file:getPptxSlides', { fileId })
-      if (res && Array.isArray(res.slides)) {
-        setSlidesMeta(res.slides)
-      }
-    } catch (err) {
-      console.warn('Không thể nạp metadata slide:', err)
+  // Chuyển và render slide theo index (0-based)
+  const selectSlide = useCallback(async (index: number) => {
+    const viewer = viewerRef.current
+    const canvas = canvasRef.current
+    const wrap = canvasWrapRef.current
+    if (!viewer || !canvas || !wrap || index < 0 || index >= viewer.getSlideCount()) {
+      return
     }
-  }, [fileId])
+    applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
+    await viewer.goToSlide(index, canvas)
+    await viewer.render(canvas)
+    setCurrentIndex(index)
+    setSlideInput(String(index + 1))
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }, [])
 
-  // Nạp và render slide bằng pptx-preview
-  const renderPresentation = useCallback(
-    async (mode: 'list' | 'slide' = viewMode) => {
-      const dom = mountRef.current
-      const buffer = rawBytesRef.current
-      if (!dom || !buffer) return
-
-      try {
-        setLoading(true)
-        setError(null)
-        dom.innerHTML = ''
-
-        // Chiều rộng slide cơ sở chuẩn 960px
-        const baseWidth = 960
-        const previewer = init(dom, {
-          width: baseWidth,
-          mode: mode
-        })
-        previewerRef.current = previewer
-
-        await previewer.preview(buffer)
-
-        const count = previewer.slideCount || 0
-        setSlideCount(count)
-        setCurrentSlide(1)
-        setSlideInput('1')
-      } catch (err) {
-        console.error('Lỗi khi render PPTX preview:', err)
-        setError(err instanceof Error ? err.message : 'Không thể hiển thị bài thuyết trình PowerPoint')
-      } finally {
-        setLoading(false)
-      }
-    },
-    [viewMode]
-  )
-
-  // Nạp dữ liệu tệp nhị phân lần đầu
-  const loadDocument = useCallback(async () => {
+  // Nạp presentation
+  const loadPresentation = useCallback(async () => {
     if (hasLoadedRef.current) return
     hasLoadedRef.current = true
     setLoading(true)
     setError(null)
+    setThumbnails([])
+    setCurrentIndex(0)
+    setSlideCount(0)
 
     try {
-      void loadMetadata()
       const bytes = await ipc('file:readBinary', { fileId })
-      // Tạo ArrayBuffer chuẩn xác từ Uint8Array
-      const buffer = (bytes.buffer as ArrayBuffer).slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength
-      )
-      rawBytesRef.current = buffer
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
 
-      await renderPresentation(viewMode)
+      const canvas = canvasRef.current
+      const wrap = canvasWrapRef.current
+      if (!canvas || !wrap) return
+
+      setLoading(false)
+      await waitForCanvasContainer(wrap)
+      applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
+
+      const viewer = new PPTXViewer({
+        canvas,
+        slideSizeMode: 'fit',
+        backgroundColor: '#ffffff'
+      })
+      await viewer.loadFile(buffer as ArrayBuffer)
+      await viewer.render(canvas)
+
+      const count = viewer.getSlideCount()
+      const activeIndex = viewer.getCurrentSlideIndex()
+      viewerRef.current = viewer
+      setSlideCount(count)
+      setCurrentIndex(activeIndex)
+      setSlideInput(String(activeIndex + 1))
+
+      // Sinh thumbnails ngầm bằng offscreen canvas
+      setThumbsLoading(true)
+      const urls = await generateThumbnails(viewer, count)
+      setThumbnails(urls)
+      setThumbsLoading(false)
+
+      // Cập nhật lại kích thước và hiển thị
+      applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
+      await viewer.goToSlide(activeIndex, canvas)
+      await viewer.render(canvas)
     } catch (err) {
-      console.error('Không thể đọc tệp PPTX:', err)
-      setError(err instanceof Error ? err.message : 'Lỗi khi đọc tệp trình chiếu')
+      console.error('Lỗi khi nạp slide:', err)
+      setError(err instanceof Error ? err.message : 'Không thể tải tệp trình chiếu')
       setLoading(false)
     }
-  }, [fileId, loadMetadata, renderPresentation, viewMode])
+  }, [fileId])
 
   useEffect(() => {
     if (active && !hasLoadedRef.current) {
-      void loadDocument()
+      void loadPresentation()
     }
-  }, [active, loadDocument])
+  }, [active, loadPresentation])
 
-  // Chuyển slide
-  const goToSlide = useCallback(
-    (slideNum: number) => {
-      const target = Math.max(1, Math.min(slideNum, slideCount || 999))
-      setCurrentSlide(target)
-      setSlideInput(String(target))
+  // Tự động cuộn thumbnail active vào tầm nhìn
+  useEffect(() => {
+    thumbRefs.current[currentIndex]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [currentIndex, thumbnails])
 
-      if (viewMode === 'list') {
-        const targetEl = mountRef.current?.querySelector(`.pptx-preview-slide-wrapper-${target - 1}`)
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  // Lắng nghe resize container để rerender canvas
+  useEffect(() => {
+    const wrap = canvasWrapRef.current
+    if (!wrap) return
+
+    let timeout: ReturnType<typeof setTimeout>
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timeout)
+      timeout = setTimeout(() => {
+        const viewer = viewerRef.current
+        const canvas = canvasRef.current
+        if (viewer && canvas && wrap.clientWidth > 0 && wrap.clientHeight > 0) {
+          applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
+          void viewer.render(canvas)
         }
-      } else {
-        const previewer = previewerRef.current
-        if (previewer && typeof previewer.renderSingleSlide === 'function') {
-          previewer.renderSingleSlide(target - 1)
-        }
-      }
-    },
-    [slideCount, viewMode]
-  )
-
-  const handleNext = useCallback(() => {
-    if (currentSlide < slideCount) {
-      goToSlide(currentSlide + 1)
+      }, 100)
+    })
+    observer.observe(wrap)
+    return () => {
+      clearTimeout(timeout)
+      observer.disconnect()
     }
-  }, [currentSlide, slideCount, goToSlide])
+  }, [])
 
-  const handlePrev = useCallback(() => {
-    if (currentSlide > 1) {
-      goToSlide(currentSlide - 1)
-    }
-  }, [currentSlide, goToSlide])
-
-  // Phím tắt điều hướng mũi tên trái/phải
+  // Phím tắt bàn phím
   useEffect(() => {
     if (!active) return
 
-    const handleKeyDown = (e: KeyboardEvent): void => {
+    const onKeyDown = async (e: KeyboardEvent): Promise<void> => {
       const tag = (document.activeElement?.tagName || '').toLowerCase()
       if (tag === 'input' || tag === 'textarea') return
 
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+      const viewer = viewerRef.current
+      if (!viewer || loading) return
+
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault()
-        handleNext()
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        const next = Math.min(viewer.getCurrentSlideIndex() + 1, viewer.getSlideCount() - 1)
+        await selectSlide(next)
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
         e.preventDefault()
-        handlePrev()
+        const prev = Math.max(viewer.getCurrentSlideIndex() - 1, 0)
+        await selectSlide(prev)
       }
     }
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [active, handleNext, handlePrev])
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [active, loading, selectSlide])
 
-  // Lắng nghe cuộn trong mode 'list' để cập nhật slide hiện tại
+  // Xử lý pendingJump: click trích dẫn nguồn AI [Slide X]
   useEffect(() => {
-    if (viewMode !== 'list' || !containerRef.current) return
-    const container = containerRef.current
-
-    const handleScroll = (): void => {
-      const slides = mountRef.current?.querySelectorAll<HTMLElement>('.pptx-preview-slide-wrapper')
-      if (!slides || slides.length === 0) return
-
-      const containerRect = container.getBoundingClientRect()
-      const centerY = containerRect.top + containerRect.height / 3
-
-      let activeIdx = 1
-      for (let i = 0; i < slides.length; i++) {
-        const rect = slides[i].getBoundingClientRect()
-        if (rect.top <= centerY && rect.bottom >= centerY) {
-          activeIdx = i + 1
-          break
-        }
-      }
-
-      setCurrentSlide(activeIdx)
-      setSlideInput(String(activeIdx))
-    }
-
-    container.addEventListener('scroll', handleScroll, { passive: true })
-    return () => container.removeEventListener('scroll', handleScroll)
-  }, [viewMode])
-
-  // Xử lý pendingJump: trích dẫn nguồn AI [Slide X]
-  useEffect(() => {
-    if (!active || !rawBytesRef.current) return
+    if (!active || !viewerRef.current || slideCount === 0) return
     if (!pendingJump || pendingJump.fileId !== fileId) return
     if (pendingJump.locator.kind !== 'pptx') return
 
     const targetSlide = pendingJump.locator.slide
-    goToSlide(targetSlide)
-    setHighlightedSlide(targetSlide)
-
-    // Thêm class phát sáng cho slide
-    const targetEl = mountRef.current?.querySelector(`.pptx-preview-slide-wrapper-${targetSlide - 1}`)
-    if (targetEl) {
-      targetEl.classList.add('pptx-slide-highlighted')
-    }
+    void selectSlide(targetSlide - 1)
+    setHighlightNonce(pendingJump.nonce)
 
     const timer = setTimeout(() => {
-      setHighlightedSlide(null)
-      if (targetEl) {
-        targetEl.classList.remove('pptx-slide-highlighted')
-      }
+      setHighlightNonce(null)
     }, 2800)
 
     clearJump()
     return () => clearTimeout(timer)
-  }, [pendingJump, active, fileId, goToSlide, clearJump])
+  }, [pendingJump, active, slideCount, fileId, selectSlide, clearJump])
 
-  // Xử lý chuyển đổi mode hiển thị (List <-> Slide)
-  const toggleViewMode = async (): Promise<void> => {
-    const nextMode = viewMode === 'list' ? 'slide' : 'list'
-    setViewMode(nextMode)
-    await renderPresentation(nextMode)
-  }
-
-  // Điều chỉnh mức phóng to thu nhỏ
+  // Điều khiển Zoom
   const handleZoomIn = (): void => {
-    setScale((prev) => Math.min(Number((prev + 0.15).toFixed(2)), 2.0))
+    setZoom((prev) => Math.min(Number((prev + 0.15).toFixed(2)), MAX_ZOOM))
   }
 
   const handleZoomOut = (): void => {
-    setScale((prev) => Math.max(Number((prev - 0.15).toFixed(2)), 0.5))
+    setZoom((prev) => {
+      const next = Math.max(Number((prev - 0.15).toFixed(2)), MIN_ZOOM)
+      if (next <= 1) setPan({ x: 0, y: 0 })
+      return next
+    })
   }
 
   const handleResetZoom = (): void => {
-    setScale(1.0)
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
   }
 
-  if (loading && !rawBytesRef.current) {
+  if (loading) {
     return (
       <div
         style={{
@@ -277,7 +273,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
     )
   }
 
-  if (error && !rawBytesRef.current) {
+  if (error) {
     return (
       <div
         style={{
@@ -300,7 +296,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
           type="button"
           onClick={() => {
             hasLoadedRef.current = false
-            void loadDocument()
+            void loadPresentation()
           }}
           style={{
             background: 'var(--bg-card)',
@@ -326,14 +322,14 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         flexDirection: 'column',
         height: '100%',
         width: '100%',
-        background: '#141414',
+        background: '#181818',
         overflow: 'hidden'
       }}
     >
       {/* 1. Header Toolbar */}
       <div
         style={{
-          height: '40px',
+          height: '38px',
           background: '#252526',
           borderBottom: '1px solid #333333',
           display: 'flex',
@@ -346,13 +342,13 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
           userSelect: 'none'
         }}
       >
-        {/* Navigation Controls */}
+        {/* Navigation */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <button
             type="button"
             title="Slide trước (Mũi tên trái)"
-            disabled={currentSlide <= 1}
-            onClick={handlePrev}
+            disabled={currentIndex <= 0}
+            onClick={() => void selectSlide(currentIndex - 1)}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -362,8 +358,8 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
               borderRadius: '3px',
               background: 'transparent',
               border: 'none',
-              color: currentSlide <= 1 ? '#666666' : '#cccccc',
-              cursor: currentSlide <= 1 ? 'default' : 'pointer'
+              color: currentIndex <= 0 ? '#666666' : '#cccccc',
+              cursor: currentIndex <= 0 ? 'default' : 'pointer'
             }}
           >
             <ChevronLeft size={16} />
@@ -378,13 +374,13 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   const num = parseInt(slideInput, 10)
-                  if (!isNaN(num)) goToSlide(num)
+                  if (!isNaN(num)) void selectSlide(num - 1)
                 }
               }}
               onBlur={() => {
                 const num = parseInt(slideInput, 10)
-                if (!isNaN(num)) goToSlide(num)
-                else setSlideInput(String(currentSlide))
+                if (!isNaN(num)) void selectSlide(num - 1)
+                else setSlideInput(String(currentIndex + 1))
               }}
               style={{
                 width: '36px',
@@ -398,14 +394,14 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
                 outline: 'none'
               }}
             />
-            <span style={{ color: '#888888', fontSize: '11px' }}>/ {slideCount || slidesMeta.length || 1}</span>
+            <span style={{ color: '#888888', fontSize: '11px' }}>/ {slideCount || 1}</span>
           </div>
 
           <button
             type="button"
             title="Slide kế tiếp (Mũi tên phải)"
-            disabled={currentSlide >= (slideCount || slidesMeta.length || 1)}
-            onClick={handleNext}
+            disabled={currentIndex >= slideCount - 1}
+            onClick={() => void selectSlide(currentIndex + 1)}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -415,39 +411,15 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
               borderRadius: '3px',
               background: 'transparent',
               border: 'none',
-              color: currentSlide >= (slideCount || slidesMeta.length || 1) ? '#666666' : '#cccccc',
-              cursor: currentSlide >= (slideCount || slidesMeta.length || 1) ? 'default' : 'pointer'
+              color: currentIndex >= slideCount - 1 ? '#666666' : '#cccccc',
+              cursor: currentIndex >= slideCount - 1 ? 'default' : 'pointer'
             }}
           >
             <ChevronRight size={16} />
           </button>
-
-          <div style={{ width: '1px', height: '18px', background: '#3c3c3c', margin: '0 4px' }} />
-
-          {/* Nút chuyển chế độ List / Slide */}
-          <button
-            type="button"
-            onClick={() => void toggleViewMode()}
-            title={viewMode === 'list' ? 'Chuyển sang xem từng trang đơn' : 'Chuyển sang cuộn liên tục'}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '3px 8px',
-              borderRadius: '3px',
-              background: '#1e1e1e',
-              border: '1px solid #3c3c3c',
-              color: '#cccccc',
-              fontSize: '11px',
-              cursor: 'pointer'
-            }}
-          >
-            {viewMode === 'list' ? <Layers size={13} /> : <LayoutList size={13} />}
-            <span>{viewMode === 'list' ? 'Cuộn liên tục' : 'Trang đơn'}</span>
-          </button>
         </div>
 
-        {/* Zoom Controls */}
+        {/* Zoom */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           <button
             type="button"
@@ -470,7 +442,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
           </button>
 
           <span style={{ minWidth: '42px', textAlign: 'center', fontSize: '11px', color: '#aaaaaa' }}>
-            {Math.round(scale * 100)}%
+            {Math.round(zoom * 100)}%
           </span>
 
           <button
@@ -495,7 +467,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
 
           <button
             type="button"
-            title="Cỡ chuẩn 100%"
+            title="Kích thước 100%"
             onClick={handleResetZoom}
             style={{
               display: 'flex',
@@ -515,163 +487,151 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         </div>
       </div>
 
-      {/* 2. Workspace: Thumbnail Sidebar + Center Slide Stage */}
+      {/* 2. Main Presentation Area: Thumbnail Sider + Center Canvas */}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-        {/* Thumbnail Sidebar bên trái */}
-        {(slideCount > 1 || slidesMeta.length > 1) && (
+        {/* Thumbnails Sidebar */}
+        {slideCount > 1 && (
           <div
             style={{
-              width: '180px',
-              background: '#1e1e1e',
-              borderRight: '1px solid #2d2d2d',
-              overflowY: 'auto',
-              padding: '12px 10px',
+              width: `${SIDER_WIDTH}px`,
+              background: '#252526',
+              borderRight: '1px solid #333333',
               display: 'flex',
               flexDirection: 'column',
-              gap: '12px',
               flexShrink: 0,
-              userSelect: 'none'
+              overflow: 'hidden'
             }}
           >
-            {Array.from({ length: slideCount || slidesMeta.length }, (_, idx) => {
-              const slideNum = idx + 1
-              const isSelected = slideNum === currentSlide
-              const meta = slidesMeta[idx]
+            <div
+              style={{
+                padding: '8px 12px',
+                fontSize: '11px',
+                color: '#888888',
+                borderBottom: '1px solid #333333',
+                background: '#1e1e1e',
+                flexShrink: 0
+              }}
+            >
+              {slideCount} slides {thumbsLoading && '· đang tải…'}
+            </div>
 
-              return (
-                <div
-                  key={slideNum}
-                  onClick={() => goToSlide(slideNum)}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        color: isSelected ? 'var(--accent, #007acc)' : '#777777',
-                        fontWeight: isSelected ? 600 : 400
-                      }}
-                    >
-                      {slideNum}
-                    </span>
-                    {meta?.title && (
-                      <span
-                        title={meta.title}
-                        style={{
-                          fontSize: '11px',
-                          color: isSelected ? '#ffffff' : '#999999',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          maxWidth: '140px'
-                        }}
-                      >
-                        {meta.title}
-                      </span>
-                    )}
-                  </div>
-
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: '10px 8px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
+              }}
+            >
+              {thumbnails.map((url, idx) => {
+                const isActive = idx === currentIndex
+                return (
                   <div
+                    key={idx}
+                    ref={(el) => {
+                      thumbRefs.current[idx] = el
+                    }}
+                    onClick={() => void selectSlide(idx)}
                     style={{
-                      width: '100%',
-                      aspectRatio: '16 / 9',
-                      background: '#282828',
-                      borderRadius: '4px',
-                      border: isSelected
-                        ? '2px solid var(--accent, #007acc)'
-                        : highlightedSlide === slideNum
-                          ? '2px solid #ffcc00'
-                          : '1px solid #3c3c3c',
-                      boxShadow: isSelected
-                        ? '0 0 10px rgba(0, 122, 204, 0.45)'
-                        : highlightedSlide === slideNum
-                          ? '0 0 12px rgba(255, 204, 0, 0.6)'
-                          : '0 2px 6px rgba(0, 0, 0, 0.3)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      overflow: 'hidden',
                       position: 'relative',
-                      transition: 'border 0.2s, box-shadow 0.2s'
+                      padding: '4px',
+                      borderRadius: '4px',
+                      background: '#1e1e1e',
+                      border: isActive ? '2px solid var(--accent, #007acc)' : '2px solid transparent',
+                      boxShadow: isActive ? '0 0 10px rgba(0, 122, 204, 0.5)' : 'none',
+                      cursor: 'pointer',
+                      transition: 'border-color 0.15s, box-shadow 0.15s'
                     }}
                   >
-                    {meta?.images && meta.images.length > 0 ? (
+                    {url ? (
                       <img
-                        src={meta.images[0]}
-                        alt={`Slide ${slideNum}`}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        src={url}
+                        alt={`Slide ${idx + 1}`}
+                        draggable={false}
+                        style={{
+                          display: 'block',
+                          width: '100%',
+                          aspectRatio: '16 / 9',
+                          objectFit: 'contain',
+                          background: '#ffffff',
+                          borderRadius: '2px'
+                        }}
                       />
                     ) : (
-                      <Presentation
-                        size={20}
+                      <div
                         style={{
-                          color: isSelected ? 'var(--accent, #007acc)' : '#666666',
-                          opacity: isSelected ? 1 : 0.6
+                          width: '100%',
+                          aspectRatio: '16 / 9',
+                          background: '#2d2d2d',
+                          borderRadius: '2px'
                         }}
                       />
                     )}
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: '8px',
+                        bottom: '8px',
+                        minWidth: '18px',
+                        padding: '0 4px',
+                        fontSize: '10px',
+                        lineHeight: '16px',
+                        textAlign: 'center',
+                        color: '#ffffff',
+                        background: 'rgba(0, 0, 0, 0.65)',
+                        borderRadius: '2px'
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
                   </div>
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
           </div>
         )}
 
-        {/* Center Presentation Stage */}
+        {/* Center Canvas Stage */}
         <div
-          ref={containerRef}
-          className="noesis-pptx-stage"
+          ref={canvasWrapRef}
           style={{
             flex: 1,
-            overflow: 'auto',
-            background: '#141414',
-            position: 'relative'
+            position: 'relative',
+            overflow: 'hidden',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: '#181818',
+            userSelect: 'none'
           }}
         >
-          <style>{`
-            .noesis-pptx-stage .pptx-preview-wrapper {
-              background: transparent !important;
-              margin: 0 auto !important;
-              padding: 28px 0 !important;
-              box-sizing: border-box !important;
-              transform-origin: top center;
-              transition: transform 0.2s ease;
-            }
-            .noesis-pptx-stage .pptx-preview-slide-wrapper {
-              background: #ffffff !important;
-              box-shadow: 0 4px 28px rgba(0, 0, 0, 0.6) !important;
-              border-radius: 4px !important;
-              margin: 0 auto 28px auto !important;
-              position: relative !important;
-              transition: box-shadow 0.3s ease, border 0.3s ease !important;
-            }
-            .noesis-pptx-stage .pptx-slide-highlighted {
-              box-shadow: 0 0 0 3px #ffcc00, 0 0 35px rgba(255, 204, 0, 0.85) !important;
-            }
-            .noesis-pptx-stage .pptx-preview-wrapper-next,
-            .noesis-pptx-stage .pptx-preview-wrapper-pre,
-            .noesis-pptx-stage .pptx-preview-wrapper-pagination {
-              display: none !important;
-            }
-          `}</style>
-
           <div
-            ref={mountRef}
             style={{
-              transform: `scale(${scale})`,
-              transformOrigin: 'top center',
-              transition: 'transform 0.15s ease'
+              transform: getStageTransform(zoom, pan),
+              transformOrigin: 'center center',
+              flexShrink: 0,
+              willChange: 'transform',
+              boxShadow: highlightNonce
+                ? '0 0 0 3px #ffcc00, 0 0 30px rgba(255, 204, 0, 0.85)'
+                : '0 4px 28px rgba(0, 0, 0, 0.65)',
+              transition: 'box-shadow 0.3s ease',
+              borderRadius: '4px'
             }}
-          />
+          >
+            <canvas
+              ref={canvasRef}
+              id="ppt-canvas"
+              style={{
+                display: 'block',
+                background: '#ffffff',
+                borderRadius: '4px'
+              }}
+            />
+          </div>
         </div>
       </div>
     </div>
   )
 }
-
-

@@ -1,15 +1,24 @@
 import React, { useRef, useState, useEffect } from 'react'
 import type * as pdfjsLib from 'pdfjs-dist'
+import { SnippingOverlay } from './SnippingOverlay'
 
 interface PdfPageProps {
   doc: pdfjsLib.PDFDocumentProxy
   pageNum: number
   size: { w: number; h: number }
   scale: number
+  snipping?: { active: boolean; onCapture: (d: string) => void }
   children?: React.ReactNode
 }
 
-export const PdfPage: React.FC<PdfPageProps> = ({ doc, pageNum, size, scale, children }) => {
+export const PdfPage: React.FC<PdfPageProps> = ({
+  doc,
+  pageNum,
+  size,
+  scale,
+  snipping,
+  children
+}) => {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(false)
@@ -103,6 +112,13 @@ export const PdfPage: React.FC<PdfPageProps> = ({ doc, pageNum, size, scale, chi
         }}
       >
         {children}
+        {snipping && (
+          <SnippingOverlay
+            active={snipping.active}
+            getCanvas={() => canvasRef.current}
+            onCapture={snipping.onCapture}
+          />
+        )}
       </div>
     </div>
   )

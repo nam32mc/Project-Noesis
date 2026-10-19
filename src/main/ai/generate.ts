@@ -3,9 +3,23 @@ import { getAi, getModelNames, getProvider, getLocalUrl } from './client'
 import { withRetry } from '../core/retry'
 import { AppException } from './errors'
 
+interface OpenAiPartText {
+  type: 'text'
+  text: string
+}
+
+interface OpenAiPartImage {
+  type: 'image_url'
+  image_url: {
+    url: string
+  }
+}
+
+type OpenAiContent = string | (OpenAiPartText | OpenAiPartImage)[]
+
 interface OpenAiMessage {
   role: 'system' | 'user' | 'assistant'
-  content: string
+  content: OpenAiContent
 }
 
 function convertContentsToOpenAi(system: string, contents: Content[]): OpenAiMessage[] {
@@ -13,15 +27,28 @@ function convertContentsToOpenAi(system: string, contents: Content[]): OpenAiMes
 
   for (const c of contents) {
     const role = c.role === 'model' ? 'assistant' : 'user'
-    let text = ''
+    const parts: (OpenAiPartText | OpenAiPartImage)[] = []
+    let plainText = ''
+    let hasMedia = false
+
     if (c.parts) {
       for (const p of c.parts) {
         if ('text' in p && typeof p.text === 'string') {
-          text += p.text
+          parts.push({ type: 'text', text: p.text })
+          plainText += p.text
+        } else if ('inlineData' in p && p.inlineData) {
+          hasMedia = true
+          parts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}`
+            }
+          })
         }
       }
     }
-    messages.push({ role, content: text })
+
+    messages.push({ role, content: hasMedia ? parts : plainText })
   }
 
   return messages

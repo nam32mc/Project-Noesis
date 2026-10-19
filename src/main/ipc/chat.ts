@@ -16,7 +16,7 @@ import { runRag } from '../rag/rag-pipeline'
 import { AppException, toAppError } from '../ai/errors'
 import { HISTORY_MESSAGES } from '@shared/constants'
 
-const chatControllers = new Map<string, AbortController>()
+export const chatControllers = new Map<string, AbortController>()
 
 export function registerChatIpc(): void {
   handle(

@@ -128,6 +128,9 @@ const CodeBlock: React.FC<{ language: string; value: string }> = ({ language, va
     setTimeout(() => setCopied(false), 2000)
   }
 
+  const isLatex = (language || '').toLowerCase() === 'latex'
+  const copyLabel = copied ? 'Đã sao chép' : isLatex ? 'Sao chép LaTeX' : 'Sao chép'
+
   return (
     <div
       style={{
@@ -168,7 +171,7 @@ const CodeBlock: React.FC<{ language: string; value: string }> = ({ language, va
           }}
         >
           {copied ? <Check size={12} style={{ color: 'var(--success)' }} /> : <Copy size={12} />}
-          <span>{copied ? 'Đã sao chép' : 'Sao chép'}</span>
+          <span>{copyLabel}</span>
         </button>
       </div>
       <pre

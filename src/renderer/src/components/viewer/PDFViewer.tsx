@@ -14,7 +14,9 @@ import {
 import { ipc } from '../../lib/ipc'
 import { PdfPage } from './PdfPage'
 import { BBoxOverlay } from './BBoxOverlay'
+import { SelectionPopup } from './SelectionPopup'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useChatStore } from '../../stores/chatStore'
 import type { Rect } from '@shared/types'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
@@ -42,7 +44,32 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
     nonce: number
     pages: { page: number; rects: Rect[] }[]
   } | null>(null)
+  const [snipMode, setSnipMode] = useState<boolean>(false)
+  const [capture, setCapture] = useState<string | null>(null)
   const hasLoadedRef = useRef<boolean>(false)
+
+  // Lắng nghe phím tắt 'S' để bật/tắt cắt ảnh và 'Esc' để thoát
+  useEffect(() => {
+    if (!active) return
+
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase()
+      if (activeTag === 'input' || activeTag === 'textarea') return
+
+      if (e.key === 's' || e.key === 'S') {
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault()
+          setSnipMode((prev) => !prev)
+        }
+      } else if (e.key === 'Escape') {
+        setSnipMode(false)
+        setCapture(null)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [active])
 
   // Nạp tài liệu khi tab active lần đầu
   const loadDocument = useCallback(async () => {
@@ -433,31 +460,57 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
           </button>
         </div>
 
-        {/* Nút cắt ảnh (W7) - Hiện tại disabled */}
+        {/* Nút cắt ảnh (W7) */}
         <div>
           <button
             type="button"
-            disabled
-            title="Cắt ảnh câu hỏi / công thức (Tuần 7)"
+            title="Cắt ảnh câu hỏi / công thức (Phím tắt: S)"
+            onClick={() => setSnipMode((prev) => !prev)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '4px',
-              background: 'transparent',
+              background: snipMode ? 'var(--accent)' : 'transparent',
               border: '1px solid var(--border)',
               borderRadius: '4px',
               padding: '3px 8px',
               fontSize: '11px',
-              color: 'var(--text-muted)',
-              cursor: 'not-allowed',
-              opacity: 0.5
+              color: snipMode ? '#ffffff' : 'var(--text)',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease'
             }}
           >
             <Crop size={13} />
-            <span>Cắt ảnh</span>
+            <span>{snipMode ? 'Đang cắt...' : 'Cắt ảnh'}</span>
           </button>
         </div>
       </div>
+
+      {/* Banner hướng dẫn khi đang ở chế độ cắt ảnh */}
+      {snipMode && (
+        <div
+          style={{
+            position: 'absolute',
+            top: '44px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 30,
+            background: 'var(--accent)',
+            color: '#ffffff',
+            padding: '5px 14px',
+            borderRadius: '16px',
+            fontSize: '11px',
+            fontWeight: 500,
+            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.45)',
+            pointerEvents: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px'
+          }}
+        >
+          <span>Kéo chuột để chọn vùng — Phím Esc để thoát</span>
+        </div>
+      )}
 
       {/* Vùng cuộn danh sách trang */}
       <div
@@ -478,7 +531,23 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
           const size = sizes[i] || { w: 600, h: 800 }
           const pageHighlight = highlight?.pages.find((p) => p.page === pageNum)
           return (
-            <PdfPage key={pageNum} doc={doc} pageNum={pageNum} size={size} scale={scale}>
+            <PdfPage
+              key={pageNum}
+              doc={doc}
+              pageNum={pageNum}
+              size={size}
+              scale={scale}
+              snipping={
+                snipMode
+                  ? {
+                      active: true,
+                      onCapture: (dataUrl: string) => {
+                        setCapture(dataUrl)
+                      }
+                    }
+                  : undefined
+              }
+            >
               {pageHighlight && pageHighlight.rects.length > 0 && (
                 <BBoxOverlay rects={pageHighlight.rects} nonce={highlight!.nonce} />
               )}
@@ -486,6 +555,23 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
           )
         })}
       </div>
+
+      {/* Popup hành động với ảnh vừa cắt */}
+      {capture && (
+        <SelectionPopup
+          capture={capture}
+          onClose={() => setCapture(null)}
+          onAction={async (action, question) => {
+            try {
+              await useChatStore.getState().sendSnapshot(capture, action, question)
+            } catch (err) {
+              console.error('Failed to send snapshot:', err)
+            }
+            setCapture(null)
+            setSnipMode(false)
+          }}
+        />
+      )}
     </div>
   )
 }

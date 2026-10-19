@@ -152,3 +152,19 @@ div[data-slide].hl {
   color: #ffffff;
   border-color: var(--accent);
 }
+
+.snip-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  cursor: crosshair;
+  background: rgba(0, 0, 0, 0.08);
+  z-index: 10;
+}
+
+.snip-rect {
+  position: absolute;
+  border: 2px dashed var(--accent);
+  background: rgba(14, 99, 156, 0.2);
+  pointer-events: none;
+}

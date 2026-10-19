@@ -187,7 +187,9 @@ export const ChatPanel: React.FC = () => {
         {messages.length === 0 && !isStreaming ? (
           <QuickChips onSelect={setInputText} />
         ) : (
-          messages.map((msg) => <ChatMessage key={msg.id} message={msg} />)
+          messages.map((msg, i) => (
+            <ChatMessage key={msg.id} message={msg} isLast={i === messages.length - 1} />
+          ))
         )}
 
         {/* Tin nhắn đang stream của trợ lý */}
@@ -245,7 +247,9 @@ export const ChatPanel: React.FC = () => {
                 </>
               ) : (
                 <div style={{ color: 'var(--text-muted)', fontSize: '12px', fontStyle: 'italic' }}>
-                  Đang tìm kiếm thông tin và suy nghĩ câu trả lời...
+                  {messages[messages.length - 1]?.mode === 'snapshot'
+                    ? 'Đang đọc ảnh và suy nghĩ...'
+                    : 'Đang tìm kiếm thông tin và suy nghĩ câu trả lời...'}
                 </div>
               )}
 

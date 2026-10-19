@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react'
-import { Bot, Copy, Check, Eye } from 'lucide-react'
+import { Bot, Copy, Check, Eye, GraduationCap } from 'lucide-react'
 import type { ChatMessage as ChatMessageType, SourceRef } from '@shared/types'
 import { MarkdownView } from './MarkdownView'
 import { useChatStore } from '../../stores/chatStore'
@@ -10,8 +10,9 @@ interface ChatMessageProps {
   isLast?: boolean
 }
 
-export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
+export const ChatMessage: React.FC<ChatMessageProps> = ({ message, isLast }) => {
   const [copied, setCopied] = useState(false)
+  const [viewingImage, setViewingImage] = useState(false)
   const isStreaming = useChatStore((s) => s.isStreaming)
   const send = useChatStore((s) => s.send)
   const jumpToSource = useWorkspaceStore((s) => s.jumpToSource)
@@ -50,31 +51,78 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
 
   if (isUser) {
     return (
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'flex-end',
-          margin: '8px 0',
-          padding: '0 12px'
-        }}
-      >
+      <>
         <div
           style={{
-            maxWidth: '85%',
-            background: 'var(--accent)',
-            color: '#ffffff',
-            borderRadius: '12px 12px 2px 12px',
-            padding: '8px 14px',
-            fontSize: '13px',
-            lineHeight: '1.5',
-            userSelect: 'text',
-            wordBreak: 'break-word',
-            boxShadow: '0 1px 4px rgba(0, 0, 0, 0.2)'
+            display: 'flex',
+            justifyContent: 'flex-end',
+            margin: '8px 0',
+            padding: '0 12px'
           }}
         >
-          {message.content}
+          <div
+            style={{
+              maxWidth: '85%',
+              background: 'var(--accent)',
+              color: '#ffffff',
+              borderRadius: '12px 12px 2px 12px',
+              padding: '8px 14px',
+              fontSize: '13px',
+              lineHeight: '1.5',
+              userSelect: 'text',
+              wordBreak: 'break-word',
+              boxShadow: '0 1px 4px rgba(0, 0, 0, 0.2)'
+            }}
+          >
+            {message.imageThumb && (
+              <div style={{ marginBottom: '6px' }}>
+                <img
+                  src={message.imageThumb}
+                  alt="Ảnh đã cắt"
+                  onClick={() => setViewingImage(true)}
+                  style={{
+                    maxWidth: '220px',
+                    maxHeight: '140px',
+                    borderRadius: '4px',
+                    border: '1px solid rgba(255, 255, 255, 0.3)',
+                    cursor: 'zoom-in',
+                    display: 'block'
+                  }}
+                />
+              </div>
+            )}
+            {message.content}
+          </div>
         </div>
-      </div>
+
+        {viewingImage && message.imageThumb && (
+          <div
+            onClick={() => setViewingImage(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0, 0, 0, 0.8)',
+              zIndex: 1000,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'zoom-out',
+              padding: '24px'
+            }}
+          >
+            <img
+              src={message.imageThumb}
+              alt="Ảnh phóng to"
+              style={{
+                maxWidth: '90%',
+                maxHeight: '90%',
+                borderRadius: '8px',
+                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.8)'
+              }}
+            />
+          </div>
+        )}
+      </>
     )
   }
 
@@ -123,6 +171,27 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
             boxShadow: '0 1px 4px rgba(0, 0, 0, 0.2)'
           }}
         >
+          {message.mode === 'socratic' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '8px' }}>
+              <span
+                style={{
+                  fontSize: '10px',
+                  padding: '1px 6px',
+                  borderRadius: '10px',
+                  background: 'rgba(14, 99, 156, 0.2)',
+                  color: 'var(--accent)',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px'
+                }}
+              >
+                <GraduationCap size={11} />
+                Socratic
+              </span>
+            </div>
+          )}
+
           <MarkdownView content={message.content} sources={message.sources} />
 
           {/* Trích dẫn tài liệu (Sources) */}
@@ -199,12 +268,12 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
             </div>
           )}
 
-          {/* Nút xem đáp án đầy đủ khi ở chế độ Socratic */}
-          {message.mode === 'socratic' && !isStreaming && (
+          {/* Nút xem đáp án đầy đủ khi ở chế độ Socratic (hiện ở tin cuối cùng) */}
+          {message.mode === 'socratic' && !isStreaming && isLast && (
             <div style={{ marginTop: '10px' }}>
               <button
                 type="button"
-                onClick={() => void send('Hãy cho tôi xem đáp án và giải thích đầy đủ.', true)}
+                onClick={() => void send('Hãy cho tôi đáp án đầy đủ cho câu hỏi trên.', true)}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -219,7 +288,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
                 }}
               >
                 <Eye size={12} />
-                <span>Xem đáp án đầy đủ</span>
+                <span>Cho tôi đáp án</span>
               </button>
             </div>
           )}

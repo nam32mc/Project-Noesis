@@ -4,6 +4,7 @@ import { registerWorkspaceIpc } from './workspace'
 import { registerFilesIpc } from './files'
 import { registerIndexingIpc } from './indexing'
 import { registerChatIpc } from './chat'
+import { registerSnapshotIpc } from './snapshot'
 
 export function registerAllIpc(): void {
   registerWindowIpc()
@@ -12,4 +13,5 @@ export function registerAllIpc(): void {
   registerFilesIpc()
   registerIndexingIpc()
   registerChatIpc()
+  registerSnapshotIpc()
 }

@@ -1,14 +1,17 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Loader2, AlertCircle } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Loader2,
+  AlertCircle,
+  Presentation
+} from 'lucide-react'
+import { PPTXViewer } from 'pptxviewjs'
 import { ipc } from '../../lib/ipc'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
-
-interface PptxSlide {
-  index: number
-  title: string
-  paragraphs: string[]
-  images?: string[]
-}
 
 interface PptxViewerProps {
   fileId: string
@@ -16,28 +19,69 @@ interface PptxViewerProps {
 }
 
 export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const viewerRef = useRef<PPTXViewer | null>(null)
+  const hasLoadedRef = useRef<boolean>(false)
+
   const pendingJump = useWorkspaceStore((s) => s.pendingJump)
   const clearJump = useWorkspaceStore((s) => s.clearJump)
 
-  const [slides, setSlides] = useState<PptxSlide[]>([])
+  const [slideCount, setSlideCount] = useState<number>(0)
+  const [currentSlide, setCurrentSlide] = useState<number>(1) // 1-based index cho người dùng
+  const [slideInput, setSlideInput] = useState<string>('1')
+  const [scale, setScale] = useState<number>(1.0)
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
-  const [previewImage, setPreviewImage] = useState<string | null>(null)
-  const hasLoadedRef = useRef<boolean>(false)
+  const [highlightNonce, setHighlightNonce] = useState<number | null>(null)
 
-  const loadPptx = useCallback(async () => {
+  // Hàm render slide hiện tại lên canvas
+  const renderCurrentSlide = useCallback(async (slideIndex: number, currentScale = scale) => {
+    const viewer = viewerRef.current
+    const canvas = canvasRef.current
+    if (!viewer || !canvas) return
+
+    try {
+      await viewer.renderSlide(slideIndex, canvas, {
+        scale: currentScale,
+        quality: 'high'
+      })
+    } catch (err) {
+      console.error('Lỗi khi vẽ slide:', err)
+    }
+  }, [scale])
+
+  // Nạp tệp PPTX bằng pptxviewjs
+  const loadDocument = useCallback(async () => {
     if (hasLoadedRef.current) return
     hasLoadedRef.current = true
     setLoading(true)
     setError(null)
 
     try {
-      const res = await ipc('file:getPptxSlides', { fileId })
-      setSlides(res.slides)
+      const bytes = await ipc('file:readBinary', { fileId })
+      const buffer = bytes.slice().buffer
+
+      const viewer = new PPTXViewer({
+        canvas: canvasRef.current,
+        slideSizeMode: 'fit'
+      })
+
+      await viewer.loadFile(buffer)
+      viewerRef.current = viewer
+
+      const count = viewer.getSlideCount()
+      setSlideCount(count)
+      setCurrentSlide(1)
+      setSlideInput('1')
+
+      // Render slide 1 (0-based)
+      if (canvasRef.current) {
+        await viewer.renderSlide(0, canvasRef.current, { scale: 1.0, quality: 'high' })
+      }
     } catch (err) {
-      console.error('Failed to load PPTX:', err)
-      setError(err instanceof Error ? err.message : 'Không thể tải tệp PowerPoint')
+      console.error('Không thể nạp tệp PPTX:', err)
+      setError(err instanceof Error ? err.message : 'Không thể tải tệp trình chiếu PowerPoint')
     } finally {
       setLoading(false)
     }
@@ -45,33 +89,89 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
 
   useEffect(() => {
     if (active && !hasLoadedRef.current) {
-      loadPptx()
+      loadDocument()
     }
-  }, [active, loadPptx])
+  }, [active, loadDocument])
 
-  // Xử lý pendingJump: highlight slide và scroll vào giữa màn hình
+  // Điều hướng chuyển slide
+  const goToSlide = useCallback(
+    async (pageNum: number) => {
+      const target = Math.max(1, Math.min(pageNum, slideCount))
+      setCurrentSlide(target)
+      setSlideInput(String(target))
+      await renderCurrentSlide(target - 1)
+    },
+    [slideCount, renderCurrentSlide]
+  )
+
+  const handleNext = useCallback(async () => {
+    if (currentSlide < slideCount) {
+      await goToSlide(currentSlide + 1)
+    }
+  }, [currentSlide, slideCount, goToSlide])
+
+  const handlePrev = useCallback(async () => {
+    if (currentSlide > 1) {
+      await goToSlide(currentSlide - 1)
+    }
+  }, [currentSlide, goToSlide])
+
+  // Phím tắt mũi tên trái/phải để chuyển slide khi tab active
   useEffect(() => {
-    if (!active || slides.length === 0 || !containerRef.current) return
+    if (!active) return
+
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      const tag = (document.activeElement?.tagName || '').toLowerCase()
+      if (tag === 'input' || tag === 'textarea') return
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault()
+        void handleNext()
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault()
+        void handlePrev()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [active, handleNext, handlePrev])
+
+  // Xử lý pendingJump: click vào trích dẫn AI nhảy đến slide chỉ định
+  useEffect(() => {
+    if (!active || !viewerRef.current || slideCount === 0) return
     if (!pendingJump || pendingJump.fileId !== fileId) return
     if (pendingJump.locator.kind !== 'pptx') return
 
-    const { slide } = pendingJump.locator
+    const targetSlide = pendingJump.locator.slide
+    void goToSlide(targetSlide)
+    setHighlightNonce(pendingJump.nonce)
 
-    // Xóa các highlight cũ
-    const oldHls = containerRef.current.querySelectorAll('.hl')
-    oldHls.forEach((el) => el.classList.remove('hl'))
-
-    const targetSlide = containerRef.current.querySelector(
-      `[data-slide="${slide}"]`
-    ) as HTMLElement | null
-
-    if (targetSlide) {
-      targetSlide.classList.add('hl')
-      targetSlide.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    }
+    const timer = setTimeout(() => {
+      setHighlightNonce(null)
+    }, 2500)
 
     clearJump()
-  }, [pendingJump, slides, active, fileId, clearJump])
+    return () => clearTimeout(timer)
+  }, [pendingJump, active, slideCount, fileId, goToSlide, clearJump])
+
+  // Xử lý zoom
+  const handleZoomIn = async (): Promise<void> => {
+    const next = Math.min(Number((scale + 0.15).toFixed(2)), 2.5)
+    setScale(next)
+    await renderCurrentSlide(currentSlide - 1, next)
+  }
+
+  const handleZoomOut = async (): Promise<void> => {
+    const next = Math.max(Number((scale - 0.15).toFixed(2)), 0.5)
+    setScale(next)
+    await renderCurrentSlide(currentSlide - 1, next)
+  }
+
+  const handleResetZoom = async (): Promise<void> => {
+    setScale(1.0)
+    await renderCurrentSlide(currentSlide - 1, 1.0)
+  }
 
   if (loading) {
     return (
@@ -87,7 +187,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         }}
       >
         <Loader2 size={24} className="animate-spin" />
-        <span style={{ fontSize: '12px' }}>Đang nạp bài trình chiếu (.pptx)...</span>
+        <span style={{ fontSize: '12px' }}>Đang nạp trình chiếu PowerPoint...</span>
       </div>
     )
   }
@@ -114,7 +214,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
           type="button"
           onClick={() => {
             hasLoadedRef.current = false
-            loadPptx()
+            void loadDocument()
           }}
           style={{
             background: 'var(--bg-card)',
@@ -135,200 +235,286 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
 
   return (
     <div
-      ref={containerRef}
       style={{
-        height: '100%',
-        overflowY: 'auto',
-        background: '#242424',
-        padding: '24px 16px',
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        gap: '20px'
+        height: '100%',
+        width: '100%',
+        background: '#1a1a1a',
+        overflow: 'hidden'
       }}
     >
-      <style>{`
-        [data-slide].hl {
-          outline: 3px solid #ffcc00 !important;
-          box-shadow: 0 0 24px rgba(255, 204, 0, 0.75) !important;
-          transition: all 0.3s ease;
-        }
-      `}</style>
-      {slides.length === 0 ? (
-        <div style={{ color: 'var(--text-muted)', fontSize: '13px', marginTop: '40px' }}>
-          Tài liệu PPTX không có slide nào
-        </div>
-      ) : (
-        slides.map((slide) => {
-          const hasImages = Boolean(slide.images && slide.images.length > 0)
-          const hasContent = slide.title || slide.paragraphs.length > 0 || hasImages
-          return (
-            <div
-              key={slide.index}
-              data-slide={slide.index}
-              style={{
-                width: '100%',
-                maxWidth: '780px',
-                minHeight: '440px',
-                backgroundColor: '#ffffff',
-                color: '#1a1a1a',
-                borderRadius: '6px',
-                boxShadow: '0 3px 12px rgba(0, 0, 0, 0.45)',
-                padding: '28px 36px',
-                display: 'flex',
-                flexDirection: 'column',
-                position: 'relative',
-                userSelect: 'text',
-                boxSizing: 'border-box'
-              }}
-            >
-              {/* Nhãn Slide n góc trên trái */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '12px',
-                  left: '16px',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  color: '#888888',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.5px'
-                }}
-              >
-                Slide {slide.index}
-              </div>
+      {/* 1. Header Toolbar */}
+      <div
+        style={{
+          height: '38px',
+          background: 'var(--bg-card)',
+          borderBottom: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 12px',
+          fontSize: '12px',
+          color: 'var(--text)',
+          flexShrink: 0
+        }}
+      >
+        {/* Navigation buttons */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <button
+            type="button"
+            title="Slide trước (Mũi tên trái)"
+            disabled={currentSlide <= 1}
+            onClick={() => void handlePrev()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '24px',
+              height: '24px',
+              borderRadius: 'var(--radius)',
+              background: 'transparent',
+              border: 'none',
+              color: currentSlide <= 1 ? 'var(--text-muted)' : 'var(--text)',
+              cursor: currentSlide <= 1 ? 'default' : 'pointer'
+            }}
+          >
+            <ChevronLeft size={16} />
+          </button>
 
-              {/* Tiêu đề slide */}
-              {slide.title && (
-                <h2
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Slide</span>
+            <input
+              type="text"
+              value={slideInput}
+              onChange={(e) => setSlideInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const num = parseInt(slideInput, 10)
+                  if (!isNaN(num)) void goToSlide(num)
+                }
+              }}
+              onBlur={() => {
+                const num = parseInt(slideInput, 10)
+                if (!isNaN(num)) void goToSlide(num)
+                else setSlideInput(String(currentSlide))
+              }}
+              style={{
+                width: '32px',
+                height: '20px',
+                textAlign: 'center',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border)',
+                borderRadius: '3px',
+                color: 'var(--text)',
+                fontSize: '11px',
+                outline: 'none'
+              }}
+            />
+            <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>/ {slideCount}</span>
+          </div>
+
+          <button
+            type="button"
+            title="Slide kế tiếp (Mũi tên phải)"
+            disabled={currentSlide >= slideCount}
+            onClick={() => void handleNext()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '24px',
+              height: '24px',
+              borderRadius: 'var(--radius)',
+              background: 'transparent',
+              border: 'none',
+              color: currentSlide >= slideCount ? 'var(--text-muted)' : 'var(--text)',
+              cursor: currentSlide >= slideCount ? 'default' : 'pointer'
+            }}
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
+
+        {/* Zoom controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <button
+            type="button"
+            title="Thu nhỏ"
+            onClick={() => void handleZoomOut()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '24px',
+              height: '24px',
+              borderRadius: 'var(--radius)',
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text)',
+              cursor: 'pointer'
+            }}
+          >
+            <ZoomOut size={14} />
+          </button>
+
+          <span style={{ minWidth: '40px', textAlign: 'center', fontSize: '11px' }}>
+            {Math.round(scale * 100)}%
+          </span>
+
+          <button
+            type="button"
+            title="Phóng to"
+            onClick={() => void handleZoomIn()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '24px',
+              height: '24px',
+              borderRadius: 'var(--radius)',
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text)',
+              cursor: 'pointer'
+            }}
+          >
+            <ZoomIn size={14} />
+          </button>
+
+          <button
+            type="button"
+            title="Tỉ lệ chuẩn 100%"
+            onClick={() => void handleResetZoom()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '24px',
+              height: '24px',
+              borderRadius: 'var(--radius)',
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text)',
+              cursor: 'pointer'
+            }}
+          >
+            <Maximize2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Main Presentation Area: Sidebar Thumbnails + Center Stage */}
+      <div
+        ref={containerRef}
+        style={{
+          flex: 1,
+          display: 'flex',
+          overflow: 'hidden',
+          position: 'relative'
+        }}
+      >
+        {/* Thumbnail strip bên trái */}
+        {slideCount > 1 && (
+          <div
+            style={{
+              width: '130px',
+              background: '#202020',
+              borderRight: '1px solid var(--border)',
+              overflowY: 'auto',
+              padding: '12px 8px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              flexShrink: 0
+            }}
+          >
+            {Array.from({ length: slideCount }, (_, idx) => {
+              const slideNum = idx + 1
+              const isSelected = slideNum === currentSlide
+              return (
+                <div
+                  key={slideNum}
+                  onClick={() => void goToSlide(slideNum)}
                   style={{
-                    margin: '16px 0 16px 0',
-                    fontSize: '20px',
-                    fontWeight: 700,
-                    color: '#111111',
-                    borderBottom: '2px solid #e0e0e0',
-                    paddingBottom: '8px',
-                    lineHeight: '1.3'
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '4px',
+                    cursor: 'pointer',
+                    userSelect: 'none'
                   }}
                 >
-                  {slide.title}
-                </h2>
-              )}
-
-              {/* Nội dung đoạn văn / danh sách */}
-              <div
-                style={{
-                  flex: 1,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                  fontSize: '13.5px',
-                  lineHeight: '1.6'
-                }}
-              >
-                {!hasContent ? (
-                  <span style={{ color: '#888888', fontStyle: 'italic', marginTop: '16px' }}>
-                    (Slide không có văn bản hoặc hình ảnh)
-                  </span>
-                ) : (
-                  slide.paragraphs.map((p, idx) => (
-                    <div
-                      key={idx}
-                      style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}
-                    >
-                      <span style={{ color: '#0e639c', fontWeight: 'bold' }}>•</span>
-                      <span>{p}</span>
-                    </div>
-                  ))
-                )}
-
-                {/* Danh sách hình ảnh của slide */}
-                {hasImages && (
-                  <div
+                  <span
                     style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: '12px',
-                      marginTop: '16px',
-                      justifyContent: 'center'
+                      fontSize: '10px',
+                      color: isSelected ? 'var(--accent)' : '#777777',
+                      fontWeight: isSelected ? 600 : 400
                     }}
                   >
-                    {slide.images!.map((img, imgIdx) => (
-                      <div
-                        key={imgIdx}
-                        onClick={() => setPreviewImage(img)}
-                        title="Bấm để xem ảnh phóng to"
-                        style={{
-                          cursor: 'pointer',
-                          borderRadius: '4px',
-                          overflow: 'hidden',
-                          border: '1px solid #e0e0e0',
-                          background: '#f9f9f9',
-                          transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          maxWidth: slide.images!.length === 1 ? '100%' : 'calc(50% - 6px)',
-                          maxHeight: '280px'
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.transform = 'scale(1.02)'
-                          e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)'
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.transform = 'scale(1)'
-                          e.currentTarget.style.boxShadow = 'none'
-                        }}
-                      >
-                        <img
-                          src={img}
-                          alt={`Slide ${slide.index} Image ${imgIdx + 1}`}
-                          style={{
-                            maxWidth: '100%',
-                            maxHeight: '280px',
-                            objectFit: 'contain',
-                            display: 'block'
-                          }}
-                        />
-                      </div>
-                    ))}
+                    {slideNum}
+                  </span>
+                  <div
+                    style={{
+                      width: '100%',
+                      aspectRatio: '16 / 9',
+                      background: '#2d2d2d',
+                      borderRadius: '3px',
+                      border: isSelected ? '2px solid var(--accent)' : '1px solid #3c3c3c',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: isSelected ? 'var(--accent)' : '#888888',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      boxShadow: isSelected ? '0 0 8px rgba(14, 99, 156, 0.4)' : 'none',
+                      transition: 'border 0.15s ease'
+                    }}
+                  >
+                    <Presentation size={14} style={{ opacity: isSelected ? 1 : 0.4 }} />
                   </div>
-                )}
-              </div>
-            </div>
-          )
-        })
-      )}
+                </div>
+              )
+            })}
+          </div>
+        )}
 
-      {/* Modal xem ảnh phóng to */}
-      {previewImage && (
+        {/* Center Presentation Stage */}
         <div
-          onClick={() => setPreviewImage(null)}
           style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.85)',
+            flex: 1,
+            overflow: 'auto',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 9999,
             padding: '24px',
-            cursor: 'zoom-out'
+            background: '#181818'
           }}
         >
-          <img
-            src={previewImage}
-            alt="Preview"
+          <div
             style={{
-              maxWidth: '90vw',
-              maxHeight: '90vh',
-              borderRadius: '6px',
-              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
-              background: '#ffffff'
+              position: 'relative',
+              borderRadius: '4px',
+              boxShadow: highlightNonce
+                ? '0 0 0 3px #ffcc00, 0 0 24px rgba(255, 204, 0, 0.75)'
+                : '0 6px 24px rgba(0, 0, 0, 0.65)',
+              transition: 'box-shadow 0.3s ease',
+              background: '#ffffff',
+              lineHeight: 0
             }}
-          />
+          >
+            <canvas
+              ref={canvasRef}
+              style={{
+                display: 'block',
+                borderRadius: '4px',
+                maxWidth: '100%',
+                maxHeight: '100%'
+              }}
+            />
+          </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }

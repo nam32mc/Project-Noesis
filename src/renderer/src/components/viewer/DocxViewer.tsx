@@ -140,10 +140,9 @@ export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
       style={{
         height: '100%',
         overflowY: 'auto',
-        background: '#2b2b2b',
-        display: 'flex',
-        justifyContent: 'center',
-        padding: '24px 16px'
+        background: '#242424',
+        padding: '32px 20px',
+        boxSizing: 'border-box'
       }}
     >
       <style>{`
@@ -151,15 +150,22 @@ export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
           background-color: #ffffff;
           color: #1a1a1a;
           width: 100%;
-          max-width: 800px;
-          min-height: 100%;
-          padding: 48px 56px;
+          max-width: 860px;
+          min-height: calc(100% - 32px);
+          margin: 0 auto 32px auto;
+          padding: 56px 64px;
           border-radius: 4px;
-          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+          box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
           user-select: text;
-          line-height: 1.6;
+          line-height: 1.65;
           font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-          font-size: 14px;
+          font-size: 14.5px;
+          box-sizing: border-box;
+          overflow-wrap: break-word;
+          word-break: break-word;
+        }
+        .docx-page p, .docx-page span, .docx-page div {
+          color: #1a1a1a;
         }
         .docx-page h1, .docx-page h2, .docx-page h3, .docx-page h4 {
           color: #111111;
@@ -178,11 +184,14 @@ export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
           border-collapse: collapse;
           width: 100%;
           margin: 16px 0;
+          color: #1a1a1a;
         }
         .docx-page th, .docx-page td {
           border: 1px solid #cccccc;
           padding: 8px 12px;
           text-align: left;
+          color: #1a1a1a;
+          background-color: #ffffff;
         }
         .docx-page th {
           background-color: #f5f5f5;
@@ -199,11 +208,17 @@ export const DocxViewer: React.FC<DocxViewerProps> = ({ fileId, active }) => {
           margin: 16px 0;
           padding: 8px 16px;
           background-color: #f9f9f9;
-          color: #555555;
+          color: #444444;
         }
         .docx-page ul, .docx-page ol {
           padding-left: 24px;
           margin-bottom: 1em;
+        }
+        .docx-page .hl {
+          background-color: #fff176 !important;
+          outline: 2px solid #fbc02d;
+          border-radius: 2px;
+          transition: background-color 0.3s ease;
         }
       `}</style>
 

@@ -145,6 +145,13 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         gap: '20px'
       }}
     >
+      <style>{`
+        [data-slide].hl {
+          outline: 3px solid #ffcc00 !important;
+          box-shadow: 0 0 24px rgba(255, 204, 0, 0.75) !important;
+          transition: all 0.3s ease;
+        }
+      `}</style>
       {slides.length === 0 ? (
         <div style={{ color: 'var(--text-muted)', fontSize: '13px', marginTop: '40px' }}>
           Tài liệu PPTX không có slide nào

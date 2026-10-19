@@ -24,8 +24,14 @@ import { parseDocxToHtml } from './parsers/word-parser'
 import { parsePptxSlides } from './parsers/pptx-parser'
 import { indexFile } from './indexing/indexer'
 import { chatRepo } from './db/chat-repo'
-import { searchVectorStore } from './indexing/vector-store'
+import { hybridSearch, invalidateBM25Cache } from './retrieval/hybrid-search'
 import { askGeminiStream } from './llm/gemini-client'
+import {
+  generateQuiz,
+  submitQuizAnswers,
+  getQuizSessions,
+  getQuizDetail
+} from './quiz/quiz-generator'
 
 export function registerIpcHandlers(): void {
   // 1. Điều khiển cửa sổ (Window Controls)
@@ -108,6 +114,9 @@ export function registerIpcHandlers(): void {
           total_pages: 1
         }))
       )
+
+      // Reset BM25 cache khi mở workspace mới
+      invalidateBM25Cache()
 
       console.log(
         `[IPC] Workspace loaded: ${workspace.name}, found ${indexedFiles.length} documents.`
@@ -265,19 +274,20 @@ export function registerIpcHandlers(): void {
   })
 
   /**
-   * KÊNH RAG CỐT LÕI (rag:query):
-   * 1. Nhận câu hỏi (query) từ React UI.
-   * 2. Gọi searchVectorStore: dùng cosine similarity trên bảng chunk_embeddings để lấy Top 5 đoạn trích phù hợp nhất.
-   * 3. Gọi askGeminiStream: ghép câu hỏi + 5 đoạn trích thành System Prompt RAG, stream câu trả lời về UI.
+   * KÊNH RAG CỐT LÕI (rag:query) — Hybrid Search v1.1:
+   * 1. Nhận câu hỏi (query) và cờ isSocratic từ React UI.
+   * 2. Chạy song song BM25 keyword search + Vector semantic search.
+   * 3. Gom kết quả qua RRF Fusion → Top 5 chunks chất lượng nhất.
+   * 4. Gọi askGeminiStream với context + đúng mode (rag / socratic) → stream về UI.
    */
-  ipcMain.handle('rag:query', async (event, { query, sessionId, workspaceId }) => {
+  ipcMain.handle('rag:query', async (event, { query, sessionId, workspaceId, isSocratic = false }) => {
     try {
-      // Bước 1: Vector Search trong CSDL sqlite-vec
-      const searchResults = await searchVectorStore(workspaceId, query, 5)
-      
-      // Bước 2: Gọi LLM (Gemini Cloud hoặc Local API) và stream token về Renderer qua WebContents
-      const answer = await askGeminiStream(sessionId, query, searchResults, event.sender)
-      
+      // Hybrid Search: BM25 + Vector + RRF → Top 5
+      const searchResults = await hybridSearch(workspaceId, query, 5, 20)
+
+      // Gọi LLM stream với đúng mode
+      const answer = await askGeminiStream(sessionId, query, searchResults, event.sender, isSocratic)
+
       return answer
     } catch (error: any) {
       console.error('[IPC] Error in RAG query:', error)
@@ -285,5 +295,35 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  console.log('[IPC] All baseline, Week 2, and Week 3 IPC handlers registered successfully.')
+  console.log('[IPC] All IPC handlers registered successfully (Hybrid RAG + Quiz enabled).')
+
+  // 8. Quiz
+  ipcMain.handle(
+    'quiz:generate',
+    async (_event, { workspaceId, title, questionCount, chunkIds }) => {
+      try {
+        return await generateQuiz(workspaceId, title, questionCount ?? 5, chunkIds)
+      } catch (error: any) {
+        console.error('[IPC] Error generating quiz:', error)
+        throw error
+      }
+    }
+  )
+
+  ipcMain.handle('quiz:submit', (_event, { quizId, answers }) => {
+    try {
+      return submitQuizAnswers(quizId, answers)
+    } catch (error: any) {
+      console.error('[IPC] Error submitting quiz:', error)
+      throw error
+    }
+  })
+
+  ipcMain.handle('quiz:getSessions', (_event, workspaceId: string) => {
+    return getQuizSessions(workspaceId)
+  })
+
+  ipcMain.handle('quiz:getDetail', (_event, quizId: string) => {
+    return getQuizDetail(quizId)
+  })
 }

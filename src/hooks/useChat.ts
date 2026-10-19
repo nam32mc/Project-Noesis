@@ -4,23 +4,32 @@
  * ===================================================================================
  * Vai trò:
  *  - Quản lý logic gửi tin nhắn từ giao diện người dùng.
- *  - Đăng ký listener nhận luồng stream từng token (onStreamStart, onStreamChunk, onStreamEnd) từ Main Process.
+ *  - Đăng ký listener nhận luồng stream từng token từ Main Process.
  *  - Tự động tạo session mới nếu chưa có session active.
- *  - Cập nhật state hiển thị tin nhắn của người dùng ngay lập tức (optimistic UI update).
+ *  - Cập nhật state hiển thị tin nhắn ngay lập tức (optimistic UI update).
+ *
+ * BUG FIX (v1.1):
+ *  - Dùng ref guard để chỉ đăng ký stream listeners 1 lần duy nhất.
+ *  - Truyền isSocratic vào ragQuery IPC để Socratic Mode thực sự hoạt động.
+ *  - Thêm clearChat() để reset toàn bộ phiên chat.
  * ===================================================================================
  */
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { useChatStore } from '../store/chatStore'
-import { Message } from '../types/chat'
+import { Message } from '../types'
 
 export function useChat() {
-  const { messages, addMessage, currentSessionId, setMessages, isSocratic } = useChatStore()
+  const { messages, addMessage, currentSessionId, setMessages } = useChatStore()
   const [isStreaming, setIsStreaming] = useState(false)
   const [streamText, setStreamText] = useState('')
+  // Guard ref: chỉ đăng ký listener 1 lần để tránh duplicate events khi component re-render
+  const listenersRegistered = useRef(false)
 
   useEffect(() => {
-    // Setup stream listeners
+    if (listenersRegistered.current) return
+    listenersRegistered.current = true
+
     window.electronAPI.onStreamStart(() => {
       setIsStreaming(true)
       setStreamText('')
@@ -32,25 +41,26 @@ export function useChat() {
 
     window.electronAPI.onStreamEnd(() => {
       setIsStreaming(false)
-      // The main process will return the full string which we will handle in sendMessage
     })
   }, [])
 
   const sendMessage = useCallback(
     async (workspaceId: string, query: string, sessionId?: string) => {
+      // Lấy isSocratic từ store tại thời điểm gửi (không dùng closure cũ)
+      const isSocraticNow = useChatStore.getState().isSocratic
       let activeSessionId = sessionId || currentSessionId
 
       if (!activeSessionId) {
         const session = await window.electronAPI.createChatSession(
           workspaceId,
           'New Chat',
-          isSocratic ? 'socratic' : 'rag'
+          isSocraticNow ? 'socratic' : 'rag'
         )
         activeSessionId = session.id
         useChatStore.getState().setCurrentSessionId(session.id)
       }
 
-      // Optimistically add user message
+      // Optimistic UI: hiện tin nhắn của user ngay lập tức
       const userMsg: Message = {
         id: Date.now().toString(),
         session_id: activeSessionId as string,
@@ -61,27 +71,28 @@ export function useChat() {
       addMessage(userMsg)
 
       try {
-        const answer = await window.electronAPI.ragQuery(query, activeSessionId as string, workspaceId)
-        
-        // After stream is done, add AI message to store
-        // In a more complex setup, we could fetch the exact message from DB
-        // or have ragQuery return the full message object including citations.
+        // FIX: Truyền isSocraticNow để backend dùng đúng system prompt
+        const answer = await window.electronAPI.ragQuery(
+          query,
+          activeSessionId as string,
+          workspaceId,
+          isSocraticNow
+        )
+
         const aiMsg: Message = {
           id: (Date.now() + 1).toString(),
           session_id: activeSessionId as string,
           role: 'ai',
           content: answer,
           timestamp: Date.now()
-          // citations_json: ... could be parsed from the DB if needed
         }
         addMessage(aiMsg)
         setStreamText('')
       } catch (error: any) {
-        console.error('Error sending message:', error)
+        console.error('[useChat] Error sending message:', error)
         setIsStreaming(false)
         setStreamText('')
-        
-        // Add an error message so the user knows it failed
+
         const errorMsg: Message = {
           id: (Date.now() + 1).toString(),
           session_id: activeSessionId as string,
@@ -92,20 +103,31 @@ export function useChat() {
         addMessage(errorMsg)
       }
     },
-    [currentSessionId, addMessage, isSocratic]
+    [currentSessionId, addMessage]
   )
 
-  const loadSession = useCallback(async (sessionId: string) => {
-    const history = await window.electronAPI.getChatMessages(sessionId)
-    setMessages(history)
-    useChatStore.getState().setCurrentSessionId(sessionId)
-  }, [setMessages])
+  const loadSession = useCallback(
+    async (sessionId: string) => {
+      const history = await window.electronAPI.getChatMessages(sessionId)
+      setMessages(history)
+      useChatStore.getState().setCurrentSessionId(sessionId)
+    },
+    [setMessages]
+  )
+
+  const clearChat = useCallback(() => {
+    useChatStore.getState().clearMessages()
+    useChatStore.getState().setCurrentSessionId(null)
+    setStreamText('')
+    setIsStreaming(false)
+  }, [])
 
   return {
     messages,
     sendMessage,
     isStreaming,
     streamText,
-    loadSession
+    loadSession,
+    clearChat
   }
 }

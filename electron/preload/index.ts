@@ -76,8 +76,8 @@ const api = {
     ipcRenderer.invoke('chat:getSessions', workspaceId),
   getChatMessages: (sessionId: string): Promise<any[]> =>
     ipcRenderer.invoke('chat:getMessages', sessionId),
-  ragQuery: (query: string, sessionId: string, workspaceId: string): Promise<string> =>
-    ipcRenderer.invoke('rag:query', { query, sessionId, workspaceId }),
+  ragQuery: (query: string, sessionId: string, workspaceId: string, isSocratic: boolean = false): Promise<string> =>
+    ipcRenderer.invoke('rag:query', { query, sessionId, workspaceId, isSocratic }),
   
   onStreamStart: (callback: () => void) => {
     ipcRenderer.on('rag:stream-start', () => callback())
@@ -87,7 +87,22 @@ const api = {
   },
   onStreamEnd: (callback: () => void) => {
     ipcRenderer.on('rag:stream-end', () => callback())
-  }
+  },
+
+  // Quiz
+  generateQuiz: (
+    workspaceId: string,
+    title: string,
+    questionCount: number,
+    chunkIds?: string[]
+  ): Promise<any> =>
+    ipcRenderer.invoke('quiz:generate', { workspaceId, title, questionCount, chunkIds }),
+  submitQuiz: (quizId: string, answers: Record<string, number>): Promise<any> =>
+    ipcRenderer.invoke('quiz:submit', { quizId, answers }),
+  getQuizSessions: (workspaceId: string): Promise<any[]> =>
+    ipcRenderer.invoke('quiz:getSessions', workspaceId),
+  getQuizDetail: (quizId: string): Promise<any> =>
+    ipcRenderer.invoke('quiz:getDetail', quizId)
 }
 
 if (process.contextIsolated) {

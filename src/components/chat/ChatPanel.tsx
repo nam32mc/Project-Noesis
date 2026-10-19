@@ -29,7 +29,7 @@ export const ChatPanel: React.FC = () => {
   const currentWorkspace = useWorkspaceStore((state) => state.currentWorkspace)
   const [inputText, setInputText] = useState<string>('')
   
-  const { messages, sendMessage, isStreaming, streamText } = useChat()
+  const { messages, sendMessage, isStreaming, streamText, clearChat } = useChat()
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -46,19 +46,9 @@ export const ChatPanel: React.FC = () => {
   }
 
   const handleCitationClick = (citation: any): void => {
-    // Flash the citation box on the viewer
-    // Note: the viewer should listen to a state or event to scroll
-    console.log('Citation clicked', citation)
-    const el = document.getElementById('citation-box-demo')
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      el.style.boxShadow = '0 0 25px rgba(245, 158, 11, 0.9)'
-      el.style.backgroundColor = '#fde047'
-      setTimeout(() => {
-        el.style.boxShadow = ''
-        el.style.backgroundColor = ''
-      }, 1500)
-    }
+    // TODO T4: Implement real BBox highlight
+    // Sẽ dispatch event/state để DocumentViewer cuộn đến trang và highlight bbox
+    console.log('[ChatPanel] Citation clicked:', citation)
   }
 
   return (
@@ -88,7 +78,12 @@ export const ChatPanel: React.FC = () => {
             <span>Socratic: {isSocratic ? 'ON' : 'OFF'}</span>
           </button>
 
-          <button className="sidebar-icon-btn" title="Xóa phiên trò chuyện" type="button">
+          <button
+            className="sidebar-icon-btn"
+            title="Xóa phiên trò chuyện"
+            type="button"
+            onClick={clearChat}
+          >
             <Trash2 size={13} />
           </button>
         </div>

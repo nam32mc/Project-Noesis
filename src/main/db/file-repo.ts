@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto'
 import { basename } from 'path'
 import { getDb } from './connection'
-import type { FileEntry, FileExt } from '@shared/types'
+import type { FileEntry, FileExt, FileStatus } from '@shared/types'
 
 export function upsertScanned(
   workspaceId: string,
@@ -135,4 +135,42 @@ export function deleteMissingFiles(workspaceId: string, existingRelPaths: string
       db.prepare('DELETE FROM files WHERE id = ?').run(f.id)
     }
   })()
+}
+
+export function updateFileStatus(
+  fileId: string,
+  status: FileStatus,
+  errorMsg: string | null = null
+): void {
+  const db = getDb()
+  db.prepare('UPDATE files SET status = ?, error_msg = ? WHERE id = ?').run(
+    status,
+    errorMsg,
+    fileId
+  )
+}
+
+export function updateFileIndexed(
+  fileId: string,
+  data: {
+    status: FileStatus
+    contentHash: string
+    pageCount: number | null
+    errorMsg?: string | null
+  }
+): void {
+  const db = getDb()
+  db.prepare(
+    `UPDATE files 
+     SET status = ?, content_hash = ?, page_count = ?, error_msg = ? 
+     WHERE id = ?`
+  ).run(data.status, data.contentHash, data.pageCount, data.errorMsg ?? null, fileId)
+}
+
+export function getFileContentHash(fileId: string): string | null {
+  const db = getDb()
+  const row = db
+    .prepare('SELECT content_hash as contentHash FROM files WHERE id = ?')
+    .get(fileId) as { contentHash: string | null } | undefined
+  return row?.contentHash ?? null
 }

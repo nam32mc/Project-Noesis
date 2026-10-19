@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { ipc } from '../lib/ipc'
-import type { Workspace, FileEntry } from '@shared/types'
+import type { Workspace, FileEntry, IndexProgress } from '@shared/types'
 
 interface WorkspaceState {
   workspace: Workspace | null
@@ -9,6 +9,8 @@ interface WorkspaceState {
   activeFileId: string | null
   pendingJump: unknown | null
   isLoading: boolean
+  indexProgress: IndexProgress | null
+  isIndexing: boolean
   openFolder: () => Promise<void>
   reload: () => Promise<void>
   openFile: (fileId: string) => void
@@ -16,6 +18,9 @@ interface WorkspaceState {
   setActive: (fileId: string) => void
   setPendingJump: (jump: unknown | null) => void
   loadInitial: () => Promise<void>
+  startIndexing: (force?: boolean) => Promise<void>
+  cancelIndexing: () => Promise<void>
+  setIndexProgress: (progress: IndexProgress | null) => void
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -25,6 +30,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   activeFileId: null,
   pendingJump: null,
   isLoading: false,
+  indexProgress: null,
+  isIndexing: false,
 
   openFolder: async () => {
     set({ isLoading: true })
@@ -119,6 +126,42 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
     } catch (err) {
       console.error('Failed to load initial workspace:', err)
+    }
+  },
+
+  startIndexing: async (force = false) => {
+    const { workspace } = get()
+    if (!workspace) return
+    set({ isIndexing: true })
+    try {
+      await ipc('index:start', { workspaceId: workspace.id, force })
+    } catch (err) {
+      set({ isIndexing: false })
+      throw err
+    }
+  },
+
+  cancelIndexing: async () => {
+    const { workspace } = get()
+    if (!workspace) return
+    try {
+      await ipc('index:cancel', { workspaceId: workspace.id })
+    } catch (err) {
+      console.error('Failed to cancel indexing:', err)
+    }
+  },
+
+  setIndexProgress: (progress: IndexProgress | null) => {
+    const isFinished =
+      progress?.phase === 'done' || progress?.phase === 'cancelled' || progress?.phase === 'error'
+
+    set({
+      indexProgress: progress,
+      isIndexing: progress ? !isFinished : false
+    })
+
+    if (isFinished) {
+      void get().reload()
     }
   }
 }))

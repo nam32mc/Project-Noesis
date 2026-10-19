@@ -6,14 +6,18 @@ import { Sidebar } from './components/layout/Sidebar'
 import { StatusBar } from './components/layout/StatusBar'
 import { useUiStore } from './stores/uiStore'
 import { useSettingsStore } from './stores/settingsStore'
+import { useWorkspaceStore } from './stores/workspaceStore'
+import { DocumentViewer } from './components/viewer/DocumentViewer'
 
 export const App: React.FC = () => {
   const sidebarVisible = useUiStore((s) => s.sidebarVisible)
   const loadSettings = useSettingsStore((s) => s.loadSettings)
+  const loadInitial = useWorkspaceStore((s) => s.loadInitial)
 
   useEffect(() => {
     loadSettings()
-  }, [loadSettings])
+    loadInitial()
+  }, [loadSettings, loadInitial])
 
   return (
     <div className="app">
@@ -31,18 +35,7 @@ export const App: React.FC = () => {
           )}
 
           <Panel id="center" order={2} minSize={25}>
-            <div
-              style={{
-                height: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--text-muted)',
-                background: 'var(--bg)'
-              }}
-            >
-              Document Viewer
-            </div>
+            <DocumentViewer />
           </Panel>
 
           <PanelResizeHandle className="resize-h" />

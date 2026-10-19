@@ -1,6 +1,7 @@
 import React from 'react'
 import { useUiStore } from '../../stores/uiStore'
 import { SettingsPanel } from '../settings/SettingsPanel'
+import { FileExplorer } from '../explorer/FileExplorer'
 
 export const Sidebar: React.FC = () => {
   const activity = useUiStore((s) => s.activity)
@@ -15,21 +16,7 @@ export const Sidebar: React.FC = () => {
         overflow: 'hidden'
       }}
     >
-      {activity === 'files' && (
-        <div style={{ padding: '16px', color: 'var(--text-muted)' }}>
-          <h4
-            style={{
-              margin: '0 0 12px 0',
-              fontSize: '11px',
-              textTransform: 'uppercase',
-              color: 'var(--text-strong)'
-            }}
-          >
-            Tài liệu Workspace
-          </h4>
-          <p style={{ fontSize: '12px' }}>Chưa mở thư mục làm việc.</p>
-        </div>
-      )}
+      {activity === 'files' && <FileExplorer />}
 
       {activity === 'quiz' && (
         <div style={{ padding: '16px', color: 'var(--text-muted)' }}>

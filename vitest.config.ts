@@ -3,12 +3,13 @@ import { resolve } from 'path'
 
 export default defineConfig({
   test: {
-    include: ['src/main/core/**/*.test.ts', 'src/shared/**/*.test.ts'],
+    include: ['src/**/*.test.ts'],
     environment: 'node'
   },
   resolve: {
     alias: {
-      '@shared': resolve('src/shared')
+      '@shared': resolve('src/shared'),
+      '@renderer': resolve('src/renderer/src')
     }
   }
 })

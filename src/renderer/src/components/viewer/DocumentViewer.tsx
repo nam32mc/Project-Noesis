@@ -1,0 +1,89 @@
+import React from 'react'
+import { FileQuestion } from 'lucide-react'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { TabBar } from './TabBar'
+import { PDFViewer } from './PDFViewer'
+import { DocxViewer } from './DocxViewer'
+import { PptxViewer } from './PptxViewer'
+
+export const DocumentViewer: React.FC = () => {
+  const openTabs = useWorkspaceStore((s) => s.openTabs)
+  const activeFileId = useWorkspaceStore((s) => s.activeFileId)
+  const files = useWorkspaceStore((s) => s.files)
+
+  if (openTabs.length === 0) {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100%',
+          color: 'var(--text-muted)',
+          background: 'var(--bg)',
+          gap: '12px',
+          userSelect: 'none'
+        }}
+      >
+        <FileQuestion size={40} style={{ opacity: 0.3 }} />
+        <div style={{ fontSize: '13px', fontWeight: 500 }}>Chưa mở tài liệu nào</div>
+        <div style={{ fontSize: '12px', opacity: 0.8 }}>
+          Chọn một tài liệu ở danh sách bên trái để bắt đầu đọc và học tập.
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        width: '100%',
+        background: 'var(--bg)',
+        overflow: 'hidden'
+      }}
+    >
+      <TabBar />
+
+      <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+        {openTabs.map((tab) => {
+          const file = files.find((f) => f.id === tab.fileId)
+          const isActive = activeFileId === tab.fileId
+
+          return (
+            <div
+              key={tab.fileId}
+              style={{
+                display: isActive ? 'flex' : 'none',
+                flexDirection: 'column',
+                height: '100%',
+                width: '100%'
+              }}
+            >
+              {file?.ext === 'pdf' && <PDFViewer fileId={tab.fileId} active={isActive} />}
+              {file?.ext === 'docx' && <DocxViewer fileId={tab.fileId} active={isActive} />}
+              {file?.ext === 'pptx' && <PptxViewer fileId={tab.fileId} active={isActive} />}
+              {!file && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    height: '100%',
+                    color: 'var(--text-muted)',
+                    fontSize: '12px'
+                  }}
+                >
+                  Không tìm thấy thông tin tài liệu
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

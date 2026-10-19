@@ -1,9 +1,9 @@
 import React from 'react'
-import { Cpu } from 'lucide-react'
+import { Cpu, Server } from 'lucide-react'
 import { useSettingsStore } from '../../stores/settingsStore'
 
 export const StatusBar: React.FC = () => {
-  const llmModel = useSettingsStore((s) => s.llmModel)
+  const { llmModel, provider } = useSettingsStore()
 
   return (
     <div
@@ -25,9 +25,15 @@ export const StatusBar: React.FC = () => {
         <span>Chưa mở workspace</span>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <Cpu size={12} />
-        <span>{llmModel}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <Server size={12} />
+          <span>{provider === 'local' ? 'LM Studio' : 'Gemini'}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <Cpu size={12} />
+          <span>{llmModel}</span>
+        </div>
       </div>
     </div>
   )

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { handle } from './register'
 import { saveKey, clearKey, hasKey } from '../ai/key-store'
-import { getAi, getModelNames } from '../ai/client'
+import { getAi, getModelNames, getProvider, getLocalUrl } from '../ai/client'
 import { setMeta } from '../db/meta-repo'
 import { getDb } from '../db/connection'
 import { EMBEDDING_DIM } from '@shared/constants'
@@ -12,7 +12,9 @@ export function registerSettingsIpc(): void {
     return {
       hasKey: hasKey(),
       llmModel: models.llm,
-      embeddingModel: models.embedding
+      embeddingModel: models.embedding,
+      provider: getProvider(),
+      localUrl: getLocalUrl()
     }
   })
 
@@ -24,7 +26,48 @@ export function registerSettingsIpc(): void {
     clearKey()
   })
 
+  handle(
+    'settings:setProvider',
+    z.object({
+      provider: z.enum(['gemini', 'local']),
+      localUrl: z.string().optional()
+    }),
+    (req) => {
+      setMeta('api_provider', req.provider)
+      if (req.localUrl) {
+        setMeta('local_api_url', req.localUrl)
+      }
+    }
+  )
+
   handle('settings:testKey', z.undefined(), async () => {
+    const provider = getProvider()
+
+    if (provider === 'local') {
+      const localUrl = getLocalUrl().replace(/\/$/, '')
+      try {
+        const res = await fetch(`${localUrl}/models`, { method: 'GET' })
+        if (!res.ok) {
+          return {
+            ok: false,
+            message: `LM Studio phản hồi lỗi HTTP ${res.status}: ${await res.text().catch(() => '')}`
+          }
+        }
+        const data = (await res.json()) as { data?: { id: string }[] }
+        const count = data.data?.length || 0
+        return {
+          ok: true,
+          message: `Kết nối LM Studio thành công! Tìm thấy ${count} model đang tải.`
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          message: `Không thể kết nối đến LM Studio tại ${localUrl}. Hãy kiểm tra xem Server trong LM Studio đã được bật (Start Server) chưa. (${err instanceof Error ? err.message : String(err)})`
+        }
+      }
+    }
+
+    // Provider = Gemini
     try {
       const ai = getAi()
       const models = getModelNames()
@@ -96,6 +139,29 @@ export function registerSettingsIpc(): void {
   )
 
   handle('models:list', z.undefined(), async () => {
+    const provider = getProvider()
+
+    if (provider === 'local') {
+      const localUrl = getLocalUrl().replace(/\/$/, '')
+      try {
+        const res = await fetch(`${localUrl}/models`, { method: 'GET' })
+        if (res.ok) {
+          const data = (await res.json()) as { data?: { id: string }[] }
+          const modelIds = data.data?.map((m) => m.id) || []
+          return {
+            llm: modelIds,
+            embedding: modelIds
+          }
+        }
+      } catch {
+        // fallback
+      }
+      return {
+        llm: ['qwen2.5-7b-instruct', 'llama-3.2-3b-instruct'],
+        embedding: ['text-embedding-nomic-embed-text-v1.5']
+      }
+    }
+
     try {
       const ai = getAi()
       const llm: string[] = []

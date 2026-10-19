@@ -10,6 +10,8 @@ export const EMBEDDING_MODEL_FALLBACKS = [
 ] as const
 export const EMBEDDING_DIM = 768
 
+export const LOCAL_API_URL_DEFAULT = 'http://localhost:1234/v1'
+
 export const SUPPORTED_EXTS = ['pdf', 'docx', 'pptx'] as const
 
 export const CHUNK = {

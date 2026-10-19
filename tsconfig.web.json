@@ -1,25 +1,18 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
-    "src/env.d.ts",
-    "src/**/*",
-    "src/**/*.tsx",
-    "electron/preload/*.d.ts"
+    "src/renderer/src/env.d.ts",
+    "src/renderer/src/**/*",
+    "src/shared/**/*",
+    "src/preload/*.d.ts"
   ],
   "compilerOptions": {
     "composite": true,
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
-      "@/*": [
-        "src/*"
-      ],
-      "@renderer/*": [
-        "src/*"
-      ],
-      "@types/*": [
-        "src/types/*"
-      ]
+      "@renderer/*": ["src/renderer/src/*"],
+      "@shared/*": ["src/shared/*"]
     }
   }
 }

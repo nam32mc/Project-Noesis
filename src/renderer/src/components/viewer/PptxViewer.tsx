@@ -35,7 +35,6 @@ function applyCanvasSize(canvas: HTMLCanvasElement, width: number, height: numbe
   canvas.style.height = `${height}px`
 }
 
-
 function getStageTransform(zoom: number, pan: { x: number; y: number }): string | undefined {
   if (zoom === 1 && pan.x === 0 && pan.y === 0) {
     return undefined
@@ -67,8 +66,10 @@ interface PptxViewerProps {
 export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const canvasWrapRef = useRef<HTMLDivElement>(null)
+  const mainPanelRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<PPTXViewer | null>(null)
   const thumbRefs = useRef<(HTMLDivElement | null)[]>([])
+  const wheelNavLockRef = useRef<number>(0)
   const hasLoadedRef = useRef<boolean>(false)
 
   const pendingJump = useWorkspaceStore((s) => s.pendingJump)
@@ -114,13 +115,14 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
 
     try {
       const bytes = await ipc('file:readBinary', { fileId })
-      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      const buffer = (bytes.buffer as ArrayBuffer).slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
 
-      const canvas = canvasRef.current
       const wrap = canvasWrapRef.current
-      if (!canvas || !wrap) return
+      const canvas = canvasRef.current
+      if (!wrap || !canvas) {
+        throw new Error('Canvas container chưa sẵn sàng')
+      }
 
-      setLoading(false)
       await waitForCanvasContainer(wrap)
       applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
 
@@ -129,7 +131,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         slideSizeMode: 'fit',
         backgroundColor: '#ffffff'
       })
-      await viewer.loadFile(buffer as ArrayBuffer)
+      await viewer.loadFile(buffer)
       await viewer.render(canvas)
 
       const count = viewer.getSlideCount()
@@ -139,16 +141,20 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
       setCurrentIndex(activeIndex)
       setSlideInput(String(activeIndex + 1))
 
-      // Sinh thumbnails ngầm bằng offscreen canvas
-      setThumbsLoading(true)
-      const urls = await generateThumbnails(viewer, count)
-      setThumbnails(urls)
-      setThumbsLoading(false)
+      // Tắt màn hình loading ngay khi slide chính render xong!
+      setLoading(false)
 
-      // Cập nhật lại kích thước và hiển thị
-      applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
-      await viewer.goToSlide(activeIndex, canvas)
-      await viewer.render(canvas)
+      // Sinh thumbnails chạy ngầm bằng offscreen canvas (không chặn UI)
+      setThumbsLoading(true)
+      generateThumbnails(viewer, count)
+        .then((urls) => {
+          setThumbnails(urls)
+          setThumbsLoading(false)
+        })
+        .catch((err) => {
+          console.warn('Lỗi sinh thumbnail:', err)
+          setThumbsLoading(false)
+        })
     } catch (err) {
       console.error('Lỗi khi nạp slide:', err)
       setError(err instanceof Error ? err.message : 'Không thể tải tệp trình chiếu')
@@ -159,6 +165,14 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
   useEffect(() => {
     if (active && !hasLoadedRef.current) {
       void loadPresentation()
+    } else if (active && viewerRef.current && canvasRef.current && canvasWrapRef.current) {
+      // Khi tab trở lại active, đảm bảo kích thước canvas chuẩn xác
+      const wrap = canvasWrapRef.current
+      const canvas = canvasRef.current
+      if (wrap.clientWidth > 0 && wrap.clientHeight > 0) {
+        applyCanvasSize(canvas, wrap.clientWidth, wrap.clientHeight)
+        void viewerRef.current.render(canvas)
+      }
     }
   }, [active, loadPresentation])
 
@@ -190,6 +204,42 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
       observer.disconnect()
     }
   }, [])
+
+  // Điều hướng bằng lăn chuột (Wheel Navigation) giống VS Code Office Viewer
+  useEffect(() => {
+    const el = mainPanelRef.current
+    if (!el) return
+
+    const onWheel = (e: WheelEvent): void => {
+      if (loading) return
+      const viewer = viewerRef.current
+      if (!viewer) return
+
+      // Ctrl + Wheel -> Phóng to / Thu nhỏ
+      if (e.ctrlKey) {
+        e.preventDefault()
+        const factor = Math.pow(1.004, -e.deltaY)
+        setZoom((prev) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev * factor)))
+        return
+      }
+
+      // Wheel thường -> Chuyển slide
+      e.preventDefault()
+      const now = Date.now()
+      if (now - wheelNavLockRef.current < 250) return
+      wheelNavLockRef.current = now
+
+      const current = viewer.getCurrentSlideIndex()
+      if (e.deltaY > 0) {
+        void selectSlide(Math.min(current + 1, viewer.getSlideCount() - 1))
+      } else if (e.deltaY < 0) {
+        void selectSlide(Math.max(current - 1, 0))
+      }
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [loading, selectSlide])
 
   // Phím tắt bàn phím
   useEffect(() => {
@@ -253,71 +303,10 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
     setPan({ x: 0, y: 0 })
   }
 
-  if (loading) {
-    return (
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100%',
-          gap: '12px',
-          color: 'var(--text-muted)',
-          background: '#1a1a1a'
-        }}
-      >
-        <Loader2 size={28} className="animate-spin" />
-        <span style={{ fontSize: '13px' }}>Đang nạp trình chiếu PowerPoint...</span>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100%',
-          padding: '24px',
-          gap: '12px',
-          color: 'var(--danger)',
-          textAlign: 'center',
-          background: '#1a1a1a'
-        }}
-      >
-        <AlertCircle size={36} />
-        <div style={{ fontSize: '14px', fontWeight: 600 }}>Lỗi tải tệp PPTX</div>
-        <div style={{ fontSize: '12px', color: 'var(--text-muted)', maxWidth: '420px' }}>{error}</div>
-        <button
-          type="button"
-          onClick={() => {
-            hasLoadedRef.current = false
-            void loadPresentation()
-          }}
-          style={{
-            background: 'var(--bg-card)',
-            color: 'var(--text)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--radius)',
-            padding: '6px 16px',
-            fontSize: '12px',
-            cursor: 'pointer',
-            marginTop: '8px'
-          }}
-        >
-          Thử lại
-        </button>
-      </div>
-    )
-  }
-
   return (
     <div
       style={{
+        position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
@@ -326,7 +315,72 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         overflow: 'hidden'
       }}
     >
-      {/* 1. Header Toolbar */}
+      {/* 1. Loading Overlay (Không bao giờ unmount Canvas) */}
+      {loading && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 100,
+            background: 'rgba(24, 24, 24, 0.95)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '12px'
+          }}
+        >
+          <Loader2 size={32} className="animate-spin" style={{ color: 'var(--accent, #007acc)' }} />
+          <span style={{ fontSize: '13px', color: '#cccccc' }}>Đang nạp trình chiếu PowerPoint...</span>
+        </div>
+      )}
+
+      {/* 2. Error Overlay */}
+      {error && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 100,
+            background: '#181818',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            gap: '12px'
+          }}
+        >
+          <AlertCircle size={36} color="var(--danger, #ff4d4f)" />
+          <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--danger, #ff4d4f)' }}>
+            Lỗi tải tệp PPTX
+          </div>
+          <div style={{ fontSize: '12px', color: '#888888', maxWidth: '420px', textAlign: 'center' }}>
+            {error}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              hasLoadedRef.current = false
+              void loadPresentation()
+            }}
+            style={{
+              background: 'var(--bg-card, #252526)',
+              color: '#ffffff',
+              border: '1px solid #3c3c3c',
+              borderRadius: '4px',
+              padding: '6px 16px',
+              fontSize: '12px',
+              cursor: 'pointer',
+              marginTop: '8px'
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {/* 3. Header Toolbar */}
       <div
         style={{
           height: '38px',
@@ -487,8 +541,8 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         </div>
       </div>
 
-      {/* 2. Main Presentation Area: Thumbnail Sider + Center Canvas */}
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+      {/* 4. Main Workspace: Sider Thumbnails + Center Canvas */}
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
         {/* Thumbnails Sidebar */}
         {slideCount > 1 && (
           <div
@@ -593,42 +647,51 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
           </div>
         )}
 
-        {/* Center Canvas Stage */}
+        {/* Center Presentation Canvas Stage */}
         <div
-          ref={canvasWrapRef}
+          ref={mainPanelRef}
           style={{
             flex: 1,
             position: 'relative',
             overflow: 'hidden',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
             background: '#181818',
             userSelect: 'none'
           }}
         >
           <div
+            ref={canvasWrapRef}
             style={{
-              transform: getStageTransform(zoom, pan),
-              transformOrigin: 'center center',
-              flexShrink: 0,
-              willChange: 'transform',
-              boxShadow: highlightNonce
-                ? '0 0 0 3px #ffcc00, 0 0 30px rgba(255, 204, 0, 0.85)'
-                : '0 4px 28px rgba(0, 0, 0, 0.65)',
-              transition: 'box-shadow 0.3s ease',
-              borderRadius: '4px'
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden'
             }}
           >
-            <canvas
-              ref={canvasRef}
-              id="ppt-canvas"
+            <div
               style={{
-                display: 'block',
-                background: '#ffffff',
+                transform: getStageTransform(zoom, pan),
+                transformOrigin: 'center center',
+                flexShrink: 0,
+                willChange: 'transform',
+                boxShadow: highlightNonce
+                  ? '0 0 0 3px #ffcc00, 0 0 30px rgba(255, 204, 0, 0.85)'
+                  : '0 4px 28px rgba(0, 0, 0, 0.65)',
+                transition: 'box-shadow 0.3s ease',
                 borderRadius: '4px'
               }}
-            />
+            >
+              <canvas
+                ref={canvasRef}
+                id="ppt-canvas"
+                style={{
+                  display: 'block',
+                  background: '#ffffff',
+                  borderRadius: '4px'
+                }}
+              />
+            </div>
           </div>
         </div>
       </div>

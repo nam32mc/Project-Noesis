@@ -50,6 +50,20 @@ export interface IpcInvokeMap {
     req: { fileId: string }
     res: { slides: { index: number; title: string; paragraphs: string[] }[] }
   }
+  'debug:parseFile': {
+    req: { fileId: string }
+    res: {
+      blocks: number
+      chunks: number
+      emptyPages: number[]
+      sample: {
+        label: string
+        heading: string
+        chars: number
+        preview: string
+      }[]
+    }
+  }
 
   // index
   'index:start': { req: { workspaceId: string; force?: boolean }; res: void }
@@ -127,6 +141,7 @@ export const INVOKE_CHANNELS = [
   'file:readBinary',
   'file:getDocxHtml',
   'file:getPptxSlides',
+  'debug:parseFile',
   'index:start',
   'index:cancel',
   'chat:listSessions',

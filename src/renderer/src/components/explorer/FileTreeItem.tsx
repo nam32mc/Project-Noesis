@@ -6,10 +6,12 @@ import {
   Folder,
   FolderOpen,
   ChevronRight,
-  ChevronDown
+  ChevronDown,
+  Bug
 } from 'lucide-react'
 import type { FileTreeNode } from '../../lib/format'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { ipc } from '../../lib/ipc'
 import type { FileStatus } from '@shared/types'
 
 interface FileTreeItemProps {
@@ -145,12 +147,37 @@ export const FileTreeItem: React.FC<FileTreeItemProps> = ({ node, depth = 0 }) =
   const file = node.file
   const isActive = file && activeFileId === file.id
 
+  const handleDebugParse = async (e: React.MouseEvent): Promise<void> => {
+    e.stopPropagation()
+    if (!file) return
+    try {
+      const res = await ipc('debug:parseFile', { fileId: file.id })
+      const sampleText = res.sample
+        .map(
+          (s, i) =>
+            `[${i + 1}] ${s.label} (${s.chars} ký tự) [${s.heading || 'Không tiêu đề'}]:\n"${s.preview}..."`
+        )
+        .join('\n\n')
+
+      const msg = `Tệp: ${file.name}\n- Số block đã parse: ${res.blocks}\n- Số chunk: ${res.chunks}\n- Trang trống (nghi scan): ${res.emptyPages.length > 0 ? res.emptyPages.join(', ') : 'Không có'}\n\n--- 5 CHUNK ĐẦU TIÊN ---\n${sampleText}`
+      alert(msg)
+    } catch (err) {
+      alert(`Lỗi debug parse: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={() => {
         if (file) openFile(file.id)
+      }}
+      onContextMenu={(e) => {
+        if (import.meta.env.DEV && file) {
+          e.preventDefault()
+          void handleDebugParse(e)
+        }
       }}
       onKeyDown={(e) => {
         if ((e.key === 'Enter' || e.key === ' ') && file) {
@@ -192,6 +219,32 @@ export const FileTreeItem: React.FC<FileTreeItemProps> = ({ node, depth = 0 }) =
       >
         {node.name}
       </span>
+
+      {import.meta.env.DEV && file && (
+        <button
+          type="button"
+          title="🐞 Parse thử (chỉ DEV)"
+          onClick={(e) => void handleDebugParse(e)}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            color: 'var(--text-muted)',
+            cursor: 'pointer',
+            padding: '2px',
+            borderRadius: '3px',
+            display: 'flex',
+            alignItems: 'center',
+            marginLeft: 'auto',
+            marginRight: '4px',
+            opacity: 0.6
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.opacity = '1')}
+          onMouseLeave={(e) => (e.currentTarget.style.opacity = '0.6')}
+        >
+          <Bug size={13} />
+        </button>
+      )}
+
       {file && getStatusBadge(file.status, file.errorMsg)}
     </div>
   )

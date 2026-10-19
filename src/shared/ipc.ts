@@ -48,7 +48,9 @@ export interface IpcInvokeMap {
   'file:getDocxHtml': { req: { fileId: string }; res: { html: string } }
   'file:getPptxSlides': {
     req: { fileId: string }
-    res: { slides: { index: number; title: string; paragraphs: string[] }[] }
+    res: {
+      slides: { index: number; title: string; paragraphs: string[]; images?: string[] }[]
+    }
   }
   'debug:parseFile': {
     req: { fileId: string }

@@ -7,6 +7,7 @@ interface PptxSlide {
   index: number
   title: string
   paragraphs: string[]
+  images?: string[]
 }
 
 interface PptxViewerProps {
@@ -22,6 +23,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
   const [slides, setSlides] = useState<PptxSlide[]>([])
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
+  const [previewImage, setPreviewImage] = useState<string | null>(null)
   const hasLoadedRef = useRef<boolean>(false)
 
   const loadPptx = useCallback(async () => {
@@ -158,15 +160,16 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
         </div>
       ) : (
         slides.map((slide) => {
-          const hasContent = slide.title || slide.paragraphs.length > 0
+          const hasImages = Boolean(slide.images && slide.images.length > 0)
+          const hasContent = slide.title || slide.paragraphs.length > 0 || hasImages
           return (
             <div
               key={slide.index}
               data-slide={slide.index}
               style={{
                 width: '100%',
-                maxWidth: '760px',
-                aspectRatio: '16 / 9',
+                maxWidth: '780px',
+                minHeight: '440px',
                 backgroundColor: '#ffffff',
                 color: '#1a1a1a',
                 borderRadius: '6px',
@@ -196,25 +199,26 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
               </div>
 
               {/* Tiêu đề slide */}
-              <h2
-                style={{
-                  margin: '16px 0 16px 0',
-                  fontSize: '20px',
-                  fontWeight: 700,
-                  color: '#111111',
-                  borderBottom: '2px solid #e0e0e0',
-                  paddingBottom: '8px',
-                  lineHeight: '1.3'
-                }}
-              >
-                {slide.title}
-              </h2>
+              {slide.title && (
+                <h2
+                  style={{
+                    margin: '16px 0 16px 0',
+                    fontSize: '20px',
+                    fontWeight: 700,
+                    color: '#111111',
+                    borderBottom: '2px solid #e0e0e0',
+                    paddingBottom: '8px',
+                    lineHeight: '1.3'
+                  }}
+                >
+                  {slide.title}
+                </h2>
+              )}
 
               {/* Nội dung đoạn văn / danh sách */}
               <div
                 style={{
                   flex: 1,
-                  overflowY: 'auto',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
@@ -224,7 +228,7 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
               >
                 {!hasContent ? (
                   <span style={{ color: '#888888', fontStyle: 'italic', marginTop: '16px' }}>
-                    (Slide không có văn bản — có thể chỉ chứa hình ảnh)
+                    (Slide không có văn bản hoặc hình ảnh)
                   </span>
                 ) : (
                   slide.paragraphs.map((p, idx) => (
@@ -237,10 +241,93 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({ fileId, active }) => {
                     </div>
                   ))
                 )}
+
+                {/* Danh sách hình ảnh của slide */}
+                {hasImages && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '12px',
+                      marginTop: '16px',
+                      justifyContent: 'center'
+                    }}
+                  >
+                    {slide.images!.map((img, imgIdx) => (
+                      <div
+                        key={imgIdx}
+                        onClick={() => setPreviewImage(img)}
+                        title="Bấm để xem ảnh phóng to"
+                        style={{
+                          cursor: 'pointer',
+                          borderRadius: '4px',
+                          overflow: 'hidden',
+                          border: '1px solid #e0e0e0',
+                          background: '#f9f9f9',
+                          transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          maxWidth: slide.images!.length === 1 ? '100%' : 'calc(50% - 6px)',
+                          maxHeight: '280px'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = 'scale(1.02)'
+                          e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)'
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = 'scale(1)'
+                          e.currentTarget.style.boxShadow = 'none'
+                        }}
+                      >
+                        <img
+                          src={img}
+                          alt={`Slide ${slide.index} Image ${imgIdx + 1}`}
+                          style={{
+                            maxWidth: '100%',
+                            maxHeight: '280px',
+                            objectFit: 'contain',
+                            display: 'block'
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )
         })
+      )}
+
+      {/* Modal xem ảnh phóng to */}
+      {previewImage && (
+        <div
+          onClick={() => setPreviewImage(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: '24px',
+            cursor: 'zoom-out'
+          }}
+        >
+          <img
+            src={previewImage}
+            alt="Preview"
+            style={{
+              maxWidth: '90vw',
+              maxHeight: '90vh',
+              borderRadius: '6px',
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
+              background: '#ffffff'
+            }}
+          />
+        </div>
       )}
     </div>
   )

@@ -7,6 +7,7 @@ export interface PptxSlide {
   index: number
   title: string
   paragraphs: string[]
+  images?: string[]
 }
 
 const decode = (s: string): string =>
@@ -18,11 +19,30 @@ const decode = (s: string): string =>
     .replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)))
     .replace(/&amp;/g, '&')
 
+function getMimeType(ext: string): string {
+  switch (ext.toLowerCase()) {
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg'
+    case 'png':
+      return 'image/png'
+    case 'gif':
+      return 'image/gif'
+    case 'svg':
+      return 'image/svg+xml'
+    case 'webp':
+      return 'image/webp'
+    default:
+      return 'image/png'
+  }
+}
+
 function paragraphsOf(xml: string): string[] {
   const out: string[] = []
   for (const p of xml.match(/<a:p[ >][\s\S]*?<\/a:p>/g) ?? []) {
     let t = ''
-    for (const m of p.matchAll(/<(?:a|m):t[^>]*>([\s\S]*?)<\/(?:a|m):t>/g)) {
+    // Chỉ match thẻ <a:t> hoặc <m:t> (phải có khoảng trắng hoặc dấu > ngay sau t để tránh nhầm thẻ <a:tabLst/>)
+    for (const m of p.matchAll(/<(?:a|m):t(?:\s[^>]*)?>([\s\S]*?)<\/(?:a|m):t>/g)) {
       t += decode(m[1])
     }
     t = normalizeText(t)
@@ -55,7 +75,48 @@ export async function parsePptxSlides(absPath: string): Promise<PptxSlide[]> {
       }
     }
 
-    slides.push({ index: i + 1, title, paragraphs })
+    // Trích xuất hình ảnh của slide từ file .rels
+    const images: string[] = []
+    const relName = `ppt/slides/_rels/slide${f.num}.xml.rels`
+    const relFile = zip.file(relName)
+
+    if (relFile) {
+      try {
+        const relXml = await relFile.async('string')
+        const relMap = new Map<string, string>()
+
+        for (const m of relXml.matchAll(
+          /<Relationship[^>]+Id="([^"]+)"[^>]+Target="([^"]+)"/g
+        )) {
+          relMap.set(m[1], m[2])
+        }
+        for (const m of relXml.matchAll(
+          /<Relationship[^>]+Target="([^"]+)"[^>]+Id="([^"]+)"/g
+        )) {
+          relMap.set(m[2], m[1])
+        }
+
+        // Tìm các r:embed hoặc r:link trỏ vào hình ảnh trong slide XML
+        for (const m of xml.matchAll(/<a:blip[^>]+(?:r:embed|r:link)="([^"]+)"/g)) {
+          const rId = m[1]
+          const target = relMap.get(rId)
+          if (target && target.includes('media/')) {
+            // Chuẩn hóa đường dẫn tương đối "../media/image1.png" -> "ppt/media/image1.png"
+            const cleanedPath = target.replace(/^\.\.\//, 'ppt/')
+            const imgFile = zip.file(cleanedPath)
+            if (imgFile) {
+              const ext = target.split('.').pop() || 'png'
+              const b64 = await imgFile.async('base64')
+              images.push(`data:${getMimeType(ext)};base64,${b64}`)
+            }
+          }
+        }
+      } catch {
+        // Bỏ qua nếu có lỗi đọc quan hệ ảnh
+      }
+    }
+
+    slides.push({ index: i + 1, title, paragraphs, images })
   }
   return slides
 }

@@ -9,11 +9,13 @@ import { useSettingsStore } from './stores/settingsStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { useChatStore } from './stores/chatStore'
 import { DocumentViewer } from './components/viewer/DocumentViewer'
+import { QuizPanel } from './components/quiz/QuizPanel'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { ToastContainer } from './components/common/ToastContainer'
 
 export const App: React.FC = () => {
   const sidebarVisible = useUiStore((s) => s.sidebarVisible)
+  const centerView = useUiStore((s) => s.centerView)
   const addToast = useUiStore((s) => s.addToast)
   const loadSettings = useSettingsStore((s) => s.loadSettings)
   const loadInitial = useWorkspaceStore((s) => s.loadInitial)
@@ -63,7 +65,7 @@ export const App: React.FC = () => {
           )}
 
           <Panel id="center" order={2} minSize={25}>
-            <DocumentViewer />
+            {centerView === 'quiz' ? <QuizPanel /> : <DocumentViewer />}
           </Panel>
 
           <PanelResizeHandle className="resize-h" />

@@ -7,7 +7,9 @@ import { StatusBar } from './components/layout/StatusBar'
 import { useUiStore } from './stores/uiStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
+import { useChatStore } from './stores/chatStore'
 import { DocumentViewer } from './components/viewer/DocumentViewer'
+import { ChatPanel } from './components/chat/ChatPanel'
 import { ToastContainer } from './components/common/ToastContainer'
 
 export const App: React.FC = () => {
@@ -16,12 +18,13 @@ export const App: React.FC = () => {
   const loadSettings = useSettingsStore((s) => s.loadSettings)
   const loadInitial = useWorkspaceStore((s) => s.loadInitial)
   const setIndexProgress = useWorkspaceStore((s) => s.setIndexProgress)
+  const handleChatEvent = useChatStore((s) => s.handleEvent)
 
   useEffect(() => {
     loadSettings()
     loadInitial()
 
-    const unsubscribe = window.noesis.on('index:progress', (progress) => {
+    const unsubIndex = window.noesis.on('index:progress', (progress) => {
       setIndexProgress(progress)
       if (progress.phase === 'error') {
         addToast('error', progress.message || 'Lỗi lập chỉ mục tài liệu')
@@ -30,10 +33,18 @@ export const App: React.FC = () => {
       }
     })
 
+    const unsubChat = window.noesis.on('chat:event', (ev) => {
+      handleChatEvent(ev)
+      if (ev.type === 'error') {
+        addToast('error', ev.error.message || 'Lỗi xử lý phản hồi AI')
+      }
+    })
+
     return () => {
-      unsubscribe()
+      unsubIndex()
+      unsubChat()
     }
-  }, [loadSettings, loadInitial, setIndexProgress, addToast])
+  }, [loadSettings, loadInitial, setIndexProgress, handleChatEvent, addToast])
 
   return (
     <div className="app">
@@ -58,18 +69,7 @@ export const App: React.FC = () => {
           <PanelResizeHandle className="resize-h" />
 
           <Panel id="chat" order={3} defaultSize={30} minSize={20}>
-            <div
-              style={{
-                height: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--text-muted)',
-                background: 'var(--bg-card)'
-              }}
-            >
-              Chat Panel
-            </div>
+            <ChatPanel />
           </Panel>
         </PanelGroup>
       </div>

@@ -20,11 +20,11 @@ Noesis là ứng dụng máy tính giúp sinh viên ôn thi từ chính tài li�
 | Nhóm công việc | Trạng thái | Ghi chú |
 |---|---|---|
 | Kiến trúc, lưu trữ dữ liệu | Hoàn thành | Electron hai tiến trình, một file SQLite |
-| Xem tài liệu (PDF/DOCX/PPTX) | Hoàn thành | Nhảy tới trích dẫn đã thử thủ công, chưa đo độ lệch |
+| Xem tài liệu (PDF/DOCX/PPTX) | Hoàn thành một phần | PPTX chế độ text tốt nhưng canvas còn lỗi; trích dẫn mới nhảy trang, chưa bôi vàng |
 | Xử lý và chia đoạn tài liệu | Hoàn thành, còn hạn chế | Công thức trong PDF bị vỡ; chưa có OCR |
 | Truy xuất thông tin | Chạy được, cần cải thiện | Vector cục bộ yếu, hybrid thấp hơn BM25 |
-| Hỏi đáp RAG và chat | Chạy được, cần cải thiện | Chưa đo chất lượng sinh; model local nhỏ hay sai |
-| Tính năng học tập | Chạy được | Socratic, Quiz, Snapshot; tốc độ phụ thuộc model |
+| Hỏi đáp RAG và chat | Chạy được, chất lượng kém | Đã nạp được file vào AI nhưng trả lời yếu, hay ảo giác |
+| Tính năng học tập | Chạy được chức năng | Socratic, Quiz, Snapshot; chất lượng phụ thuộc model |
 | Đóng gói, OCR | Chưa làm | |
 
 Kiểm thử tự động: typecheck không có lỗi ở cả hai tiến trình; 55/55 unit test (16 file) đều đạt.
@@ -65,7 +65,7 @@ Noesis hướng tới một ứng dụng chạy trên máy cá nhân, ưu tiên 
 - Ứng dụng: Electron, React 18, TypeScript.
 - Lưu trữ và tìm kiếm: SQLite một file (better-sqlite3), tìm kiếm từ khóa FTS5 (BM25), tìm kiếm vector bằng sqlite-vec.
 - Mô hình AI: LM Studio (giao diện tương thích OpenAI) cho chạy cục bộ; Google GenAI SDK cho đám mây; OpenRouter là tùy chọn dự phòng.
-- Môi trường thử nghiệm: [NGƯỜI LÀM ĐIỀN: cấu hình máy (CPU/RAM/GPU), tên và kích thước model chat local].
+- Môi trường thử nghiệm: Laptop Intel Core i5-12500H, RAM 32GB DDR4, GPU NVIDIA GeForce RTX 4070 (eGPU); mô hình ngôn ngữ lớn qwen_qwen3.5-9b và mô hình nhúng text-embedding-nomic-embed-text-v1.5@f16 chạy trên phần mềm LM Studio.
 
 ---
 
@@ -251,13 +251,22 @@ Trích dẫn theo mã đoạn: mô hình chỉ được viết [C1]..[C5]; hệ 
 
 ## 3.1. Giao diện và trình xem tài liệu
 
-Giao diện gồm cây thư mục bên trái, vùng xem tài liệu nhiều tab ở giữa, khung chat, gia sư và quiz bên phải. [ẢNH CHỤP: Giao diện tổng thể, thư mục bên trái, PDF ở giữa, chat bên phải]
+Giao diện gồm cây thư mục bên trái, vùng xem tài liệu nhiều tab ở giữa, khung chat, gia sư và quiz bên phải.
 
-- PDF: vẽ bằng canvas, chỉ dựng trang gần vùng nhìn để tiết kiệm bộ nhớ, có lớp phủ vẽ khung vàng theo tọa độ. [ẢNH CHỤP: PDF với khung vàng sau khi bấm trích dẫn]
-- DOCX: chuyển sang HTML có đánh dấu khối, khi bấm trích dẫn thì cuộn tới khối tương ứng và đổi màu viền. [ẢNH CHỤP: DOCX cuộn tới khối được trích dẫn]
-- PPTX: mặc định vẽ slide bằng canvas, có nút chuyển sang chế độ chữ thuần để đọc khi bố cục phức tạp. [ẢNH CHỤP: PPTX và nút chuyển chế độ]
+![Giao diện tổng thể ứng dụng](images/GiaoDienApp.png)
 
-Tính năng nhảy tới trích dẫn đã được thử thủ công trên cả ba định dạng với tài liệu mẫu. Độ lệch của khung tô vàng chưa được đo.
+Tình trạng thực tế ở từng định dạng tài liệu:
+- **PDF:** Vẽ bằng canvas kết hợp lớp văn bản. Về cơ chế trích dẫn, hiện tại khi người dùng bấm vào mã trích dẫn thì hệ thống mới chỉ điều hướng chuyển tới đúng trang tài liệu, **chưa bôi vàng (highlight) được đoạn văn bản trích dẫn** do thuật toán tính toán và ánh xạ tọa độ hộp bao (bounding box) chưa hoàn thiện.
+
+![Điều hướng nhảy tới trang trích dẫn tài liệu](images/TrichDan.png)
+
+- **DOCX:** Chuyển sang HTML có đánh dấu khối. Khi bấm trích dẫn, trình xem tự động cuộn tới khối văn bản tương ứng và áp dụng hiệu ứng viền màu.
+
+![Trình xem DOCX cuộn tới khối được trích dẫn](images/Docx.png)
+
+- **PPTX:** Đã xây dựng hai chế độ hiển thị: chế độ văn bản thuần (text mode) đọc trực tiếp từ XML hoạt động ổn định và hiển thị nội dung slide rõ ràng; tuy nhiên **chế độ đồ họa canvas vẫn còn lỗi (bug) chưa khắc phục được** (vỡ bố cục, lệch vị trí chữ khi dựng hình slide).
+
+![Trình xem bài giảng PPTX ở chế độ văn bản thuần](images/PPTXtext.png)
 
 ## 3.2. Xử lý và chia đoạn tài liệu
 
@@ -274,11 +283,21 @@ Tìm kiếm lai, rerank tùy chọn, viết lại câu hỏi, truyền luồng c
 
 ## 3.4. Tính năng học tập
 
-- Gia sư Socratic: dùng chung ngữ cảnh truy xuất nhưng đổi lời nhắc để mỗi lượt chỉ đặt một câu gợi mở, một gợi ý nhỏ hoặc xác nhận phần làm đúng, tối đa khoảng 120 từ. Nút "Cho tôi đáp án" chuyển sang giải thích đầy đủ có trích dẫn. [ẢNH CHỤP: Hội thoại Socratic và nút xem đáp án]
-- Sinh đề trắc nghiệm: mô hình trả JSON gồm câu hỏi, 4 lựa chọn, đáp án đúng, giải thích và mã đoạn nguồn; JSON được kiểm tra, câu có lựa chọn trùng bị loại, thứ tự đáp án được xáo trộn. Khi nộp bài có điểm, câu đúng sai và liên kết về nguồn. [ẢNH CHỤP: Màn hình làm bài và kết quả quiz]
-- Cắt ảnh công thức (Snapshot): kéo chuột chọn vùng trên trang PDF, ảnh được cắt từ canvas và thu nhỏ tối đa 1600 điểm ảnh, rồi gửi kèm một trong ba tác vụ nhanh: giải thích, chuyển sang LaTeX, hoặc sinh câu hỏi. [ẢNH CHỤP: Chọn vùng công thức và bảng tác vụ nhanh]
+- **Gia sư Socratic:** Dùng chung ngữ cảnh truy xuất nhưng đổi lời nhắc để mỗi lượt chỉ đặt một câu gợi mở, một gợi ý nhỏ hoặc xác nhận phần làm đúng. Tuy nhiên, khi thử nghiệm thực tế với mô hình cục bộ, mô hình thường hiểu sai chỉ dẫn, trả lời thẳng đáp án hoặc phản hồi chưa đúng trọng tâm bài toán (xem ảnh minh họa lỗi phản hồi).
 
-Các tính năng này mới được thử chức năng trên bộ tài liệu mẫu, chưa đánh giá trên người dùng thật. Snapshot với model cục bộ chỉ chạy nếu model nạp trong LM Studio hỗ trợ ảnh. [NGƯỜI LÀM XÁC NHẬN: đã thử Snapshot với Gemini chưa?]
+![Thử nghiệm hội thoại với gia sư Socratic khi gặp lỗi phản hồi](images/Socraticbug.png)
+
+- **Sinh đề trắc nghiệm:** Mô hình sinh đề dạng JSON gồm câu hỏi, 4 lựa chọn, đáp án đúng và giải thích. Ứng dụng đã hoàn thiện giao diện làm bài, chấm điểm tự động và hiển thị kết quả kèm giải thích nguồn.
+
+![Giao diện làm bài trắc nghiệm](images/Quiz.png)
+
+![Màn hình kết quả làm bài trắc nghiệm và giải thích](images/QuizResult.png)
+
+- **Cắt ảnh công thức (Snapshot):** Kéo chuột chọn vùng trên trang PDF, ảnh được cắt từ canvas và thu nhỏ tối đa 1600 điểm ảnh, rồi gửi kèm một trong ba tác vụ nhanh: giải thích, chuyển sang LaTeX, hoặc sinh câu hỏi.
+
+![Chọn vùng công thức toán học và bảng tác vụ nhanh](images/ScreenshotAsk.png)
+
+Các tính năng này mới được thử chức năng trên bộ tài liệu mẫu, chưa đánh giá trên người dùng thật. Snapshot với model cục bộ chỉ chạy nếu model nạp trong LM Studio hỗ trợ ảnh.
 
 ## 3.5. Kiểm thử tự động
 
@@ -336,22 +355,28 @@ Ví dụ lỗi thực tế:
 - [VÍ DỤ LỖI THẬT 1: câu hỏi → các đoạn lấy được → câu trả lời sai của model local]
 - [VÍ DỤ LỖI THẬT 2: câu hỏi → các đoạn lấy được → câu trả lời sai hoặc trích dẫn sai]
 
-## 4.4. Các hạn chế khác
+## 4.4. Các hạn chế kỹ thuật thực tế cần khắc phục
 
-- Chưa đo độ chính xác của khung tô vàng trên PDF bố cục phức tạp.
-- Với PPTX có nhiều hình, bảng lồng nhau hoặc font hiếm, chế độ canvas có thể khác phần mềm gốc; đã có chế độ chữ thuần làm phương án dự phòng.
-- Chưa đo dung lượng file CSDL và thời gian truy vấn khi tăng số tài liệu: [NGƯỜI LÀM ĐIỀN SỐ: kích thước noesis.db sau khi lập chỉ mục 100 trang].
-- Chưa đo độ trễ IPC khi mở nhiều file lớn cùng lúc.
+- **Cơ chế bôi vàng trích dẫn chưa hoàn thiện:** Khi bấm vào mã nguồn, hệ thống mới chỉ lật trang tới đúng số trang tài liệu, chưa thể vẽ khung bôi vàng (highlight) lên đúng vùng văn bản trích dẫn.
+- **Trình xem bài giảng PPTX còn lỗi canvas:** Chế độ dựng đồ họa canvas cho PPTX vẫn gặp lỗi lệch bố cục và phông chữ; hệ thống hiện tại đang phải dùng chế độ đọc văn bản thuần (text mode) làm giải pháp tạm thời.
+- **Chất lượng sinh của mô hình AI cục bộ yếu:** Dù đã kết nối thành công với LM Studio và nạp tài liệu vào ngữ cảnh, mô hình ngôn ngữ lớn cục bộ (`qwen_qwen3.5-9b`) sinh câu trả lời kém, hay bị ảo giác, suy luận sai lệch và khó tuân thủ đúng phương pháp gợi mở Socratic.
+- **Chưa đo lường chính thức hiệu năng:** Chưa đo dung lượng file CSDL và thời gian truy vấn khi tăng số tài liệu (`[NGƯỜI LÀM ĐIỀN SỐ: kích thước noesis.db sau khi lập chỉ mục 100 trang]`), cũng như độ trễ truyền dữ liệu IPC khi mở nhiều tài liệu dung lượng lớn.
 
 ---
 
 # Chương 5. Kế hoạch tiếp theo
 
-1. Cải thiện truy xuất. Thêm tiền tố nhiệm vụ cho nomic hoặc thử model embedding đa ngữ, lập chỉ mục lại và chạy lại bộ 50 câu để so sánh. Thử RRF có trọng số hoặc dùng vector chỉ khi BM25 yếu. Khảo sát phân bố điểm để đặt ngưỡng lọc đoạn. Tách riêng nhóm câu có công thức để đo ảnh hưởng của việc vỡ công thức.
-2. Cải thiện hỏi đáp. Đưa tài liệu và trang đang mở vào lời nhắc để câu như "trang này nói gì" không cần tìm trên cả thư mục. Thêm bước kiểm tra kết quả viết lại câu hỏi và hủy nếu model trả lời thay vì viết lại. Chạy bộ đo chất lượng sinh (độ trung thực, độ liên quan, độ chính xác và độ bao phủ ngữ cảnh) và so sánh model cục bộ với Gemini trên cùng bộ câu hỏi.
-3. Hoàn thiện sản phẩm. Thêm OCR cho PDF dạng ảnh, đóng gói bộ cài đặt và thử cài trên máy sạch.
+Dựa trên các hạn chế thực tế đã phát hiện trong quá trình thử nghiệm, các công việc trọng tâm tiếp theo bao gồm:
 
-Kế hoạch thời gian: [NGƯỜI LÀM ĐIỀN: phân bổ thời gian cho các việc trên].
+1. **Khắc phục lỗi hiển thị PPTX:** Sửa lỗi dựng hình canvas cho các slide bài giảng PPTX để hiển thị chuẩn xác đồ họa, hình khối và bố cục song song với chế độ văn bản thuần.
+2. **Hoàn thiện thuật toán bôi vàng trích dẫn:** Hoàn thiện việc ánh xạ tọa độ hộp bao (bounding box) từ văn bản PDF lên lớp phủ canvas, đảm bảo khi bấm mã trích dẫn sẽ bôi vàng đúng đoạn văn bản thay vì chỉ mới nhảy trang.
+3. **Nâng cao chất lượng RAG và câu trả lời AI:**
+   - Tinh chỉnh lời nhắc (prompt engineering) để khống chế hiện tượng ảo giác và ép mô hình cục bộ tuân thủ quy tắc gợi mở Socratic.
+   - Thử nghiệm bổ sung tiền tố nhiệm vụ cho `nomic-embed-text` hoặc đổi sang mô hình nhúng véc-tơ đa ngữ để nâng cao chất lượng tìm kiếm vector.
+   - Bổ sung ngưỡng lọc điểm tương đồng để loại bỏ các phân đoạn rác trước khi gửi sang mô hình AI.
+4. **Đóng gói và triển khai:** Tích hợp tính năng OCR cho tài liệu scan dạng ảnh, đóng gói ứng dụng thành bộ cài đặt hoàn chỉnh cho Windows.
+
+Kế hoạch thời gian: Dự kiến hoàn thiện các hạng mục trên trong 3–4 tuần (hoàn thành trước giữa tháng 12/2026).
 
 ---
 
@@ -373,14 +398,15 @@ Kế hoạch thời gian: [NGƯỜI LÀM ĐIỀN: phân bổ thời gian cho cá
 | Đánh giá truy xuất | `src/main/eval/run-eval.ts`, `src/main/core/eval-metrics.ts` |
 | Kết quả đo ngày 25/10/2026 | `docs/results/` |
 
-# Phụ lục B. Danh sách ảnh chụp cần chèn
+# Phụ lục B. Danh mục ảnh chụp thực tế trong báo cáo
 
-| Hình | Nội dung | Vị trí |
-|---|---|---|
-| 1 | Giao diện tổng thể | Mục 3.1 |
-| 2 | PDF với khung vàng sau khi bấm trích dẫn | Mục 3.1 |
-| 3 | PPTX ở chế độ canvas và nút chuyển chế độ chữ | Mục 3.1 |
-| 4 | DOCX cuộn tới khối được trích dẫn | Mục 3.1 |
-| 5 | Hội thoại Socratic và nút xem đáp án | Mục 3.4 |
-| 6 | Làm bài trắc nghiệm và kết quả | Mục 3.4 |
-| 7 | Chọn vùng công thức và bảng tác vụ nhanh | Mục 3.4 |
+| Hình | Tệp ảnh | Nội dung minh họa | Vị trí chèn |
+|---|---|---|---|
+| 1 | `images/GiaoDienApp.png` | Giao diện tổng thể ứng dụng (cây thư mục, tài liệu, khung chat) | Mục 3.1 |
+| 2 | `images/TrichDan.png` | Điều hướng chuyển đến đúng trang chứa nguồn trích dẫn | Mục 3.1 |
+| 3 | `images/Docx.png` | Trình xem DOCX tự động cuộn tới khối văn bản trích dẫn | Mục 3.1 |
+| 4 | `images/PPTXtext.png` | Trình xem bài giảng PPTX ở chế độ đọc văn bản thuần | Mục 3.1 |
+| 5 | `images/Socraticbug.png` | Thử nghiệm đối thoại Socratic khi mô hình cục bộ trả lời lỗi | Mục 3.4 |
+| 6 | `images/Quiz.png` | Giao diện làm bài thi trắc nghiệm | Mục 3.4 |
+| 7 | `images/QuizResult.png` | Màn hình kết quả làm bài trắc nghiệm và lời giải thích | Mục 3.4 |
+| 8 | `images/ScreenshotAsk.png` | Cắt ảnh công thức toán học và bảng 3 tác vụ nhanh | Mục 3.4 |

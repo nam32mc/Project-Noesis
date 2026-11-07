@@ -1,14 +1,14 @@
-﻿# BÁO CÁO TIẾN ĐỘ ĐỒ ÁN
-## NGHIÊN CỨU VÀ XÂY DỰNG KHÔNG GIAN HỌC TẬP THÔNG MINH TÍCH HỢP RAG VÀ GIA SƯ ẢO (PROJECT NOESIS)
+# BÁO CÁO TIẾN ĐỘ ĐỒ ÁN
+## XÂY DỰNG ỨNG DỤNG WORKSPACE HỖ TRỢ HỌC TẬP THÔNG MINH DỰA TRÊN KỸ THUẬT RAG
 
 ---
 
-* **Sinh viên thực hiện:** [Họ và tên sinh viên]  
-* **Mã số sinh viên:** [MSSV]  
-* **Lớp / Khóa:** [Tên lớp, Khóa học]  
-* **Giảng viên hướng dẫn:** [Họ và tên Giảng viên hướng dẫn]  
-* **Mã nguồn dự án (Repository):** `https://github.com/[username]/project-noesis`  
-* **Thời gian thực hiện:** [Thời gian thực hiện]  
+* **Sinh viên thực hiện:** Trần Sơn Nam  
+* **Mã số sinh viên:** 20237370  
+* **Lớp / Khóa:** Toán Tin 03 - K68  
+* **Giảng viên hướng dẫn:** Thầy Nguyễn Huy Trường  
+* **Mã nguồn dự án (Repository):** `https://github.com/nam32mc/Project-Noesis`  
+* **Thời gian thực hiện:** Học kỳ I, Năm học 2026 – 2027  
 
 ---
 

@@ -1,13 +1,13 @@
 # BÁO CÁO TIẾN ĐỘ ĐỒ ÁN 2
 
-## Nghiên cứu và xây dựng không gian học tập thông minh tích hợp RAG và gia sư ảo (Project Noesis)
+## Xây dựng ứng dụng Workspace hỗ trợ học tập thông minh dựa trên kỹ thuật RAG
 
-- Sinh viên thực hiện: [Họ và tên sinh viên]
-- Mã số sinh viên: [MSSV]
-- Lớp / Khóa: [Tên lớp, Khóa học]
-- Giảng viên hướng dẫn: [Họ và tên Giảng viên hướng dẫn]
-- Mã nguồn: https://github.com/[username]/project-noesis
-- Thời gian thực hiện: [Thời gian thực hiện]
+- Sinh viên thực hiện: Trần Sơn Nam
+- Mã số sinh viên: 20237370
+- Lớp / Khóa: Toán Tin 03 - K68
+- Giảng viên hướng dẫn: Thầy Nguyễn Huy Trường
+- Mã nguồn: https://github.com/nam32mc/Project-Noesis
+- Thời gian thực hiện: Học kỳ I, Năm học 2026 – 2027
 
 ---
 

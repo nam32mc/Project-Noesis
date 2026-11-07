@@ -7,12 +7,12 @@
 ## 1. Thông tin trang bìa & Hồ sơ sinh viên
 *Nằm tại: `docs/report/report.md` (Phần Trang bìa)*
 
-- [ ] **Họ và tên sinh viên:** Điền tên thật thay cho `[Họ và tên sinh viên]`.
-- [ ] **Mã số sinh viên:** Điền mã số thay cho `[MSSV]`.
-- [ ] **Lớp / Khóa học:** Điền tên lớp sinh hoạt và khóa học thay cho `[Tên lớp, Khóa học]`.
-- [ ] **Giảng viên hướng dẫn:** Điền học hàm, học vị và họ tên giảng viên thay cho `[Họ và tên Giảng viên hướng dẫn]`.
-- [ ] **Thời gian thực hiện:** Điền thời gian thực hiện thay cho `[Thời gian thực hiện]`.
-- [ ] **Đường dẫn mã nguồn:** Cập nhật đường dẫn kho lưu trữ thay cho `https://github.com/[username]/project-noesis`.
+- [x] **Họ và tên sinh viên:** Trần Sơn Nam
+- [x] **Mã số sinh viên:** 20237370
+- [x] **Lớp / Khóa học:** Toán Tin 03 - K68
+- [x] **Giảng viên hướng dẫn:** Thầy Nguyễn Huy Trường
+- [x] **Thời gian thực hiện:** Học kỳ I, Năm học 2026 – 2027
+- [x] **Đường dẫn mã nguồn:** `https://github.com/nam32mc/Project-Noesis`
 
 ---
 

@@ -4,6 +4,15 @@ import { createMainWindow } from './window'
 import { getDb, closeDb } from './db/connection'
 import { registerAllIpc } from './ipc'
 import { logger } from './logger'
+import { runEval, type EvalRunOpts } from './eval/run-eval'
+
+// Bắt mọi lỗi chưa xử lý ở Main: ghi log, KHÔNG thoát app (plan W9-T3 dòng 19)
+process.on('uncaughtException', (err) => {
+  logger.error('uncaughtException', err)
+})
+process.on('unhandledRejection', (reason) => {
+  logger.error('unhandledRejection', reason)
+})
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.noesis.app')
@@ -30,6 +39,25 @@ app.whenReady().then(() => {
 
   // Tạo cửa sổ chính
   createMainWindow()
+
+  // Dev-only: chạy eval tự động qua pipeline thật rồi thoát (plan W10-T4).
+  // NOESIS_EVAL='{"workspaceId":"...","modes":["bm25","vector","hybrid"],"withRerank":false,"withGeneration":false}'
+  const evalCfg = process.env.NOESIS_EVAL
+  if (evalCfg && !app.isPackaged) {
+    void (async () => {
+      try {
+        const cfg = JSON.parse(evalCfg) as EvalRunOpts
+        const res = await runEval(cfg, (p) => logger.info(`[eval] ${p.done}/${p.total} — ${p.message}`))
+        logger.info(`[eval] DONE → ${res.reportPath}`)
+        console.log(`[eval] DONE → ${res.reportPath}`)
+      } catch (e) {
+        logger.error('[eval] FAILED', e)
+        console.error('[eval] FAILED', e)
+      } finally {
+        app.quit()
+      }
+    })()
+  }
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()

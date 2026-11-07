@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type { IpcInvokeMap } from '@shared/ipc'
 import type { Result, AppError } from '@shared/types'
 import { toAppError } from '../ai/errors'
+import { getProvider } from '../ai/client'
 
 export function handle<K extends keyof IpcInvokeMap>(
   channel: K,
@@ -23,7 +24,7 @@ export function handle<K extends keyof IpcInvokeMap>(
     try {
       return { ok: true, data: await fn(parsed.data, e) }
     } catch (err) {
-      return { ok: false, error: toAppError(err) }
+      return { ok: false, error: toAppError(err, getProvider()) }
     }
   })
 }

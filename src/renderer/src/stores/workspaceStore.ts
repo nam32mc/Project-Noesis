@@ -90,6 +90,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       openTabs: newTabs,
       activeFileId: fileId
     })
+    // Đang ở khung quiz mà bấm mở tài liệu → trở về khung xem tài liệu
+    if (useUiStore.getState().centerView !== 'documents') {
+      useUiStore.getState().setCenterView('documents')
+    }
   },
 
   closeTab: (fileId: string) => {
@@ -117,6 +121,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setActive: (fileId: string) => {
     set({ activeFileId: fileId })
+    // Bấm chọn tab tài liệu → luôn trở về khung xem tài liệu (thoát khung quiz)
+    if (useUiStore.getState().centerView !== 'documents') {
+      useUiStore.getState().setCenterView('documents')
+    }
   },
 
   jumpToSource: (src: SourceRef) => {

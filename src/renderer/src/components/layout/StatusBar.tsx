@@ -73,7 +73,9 @@ export const StatusBar: React.FC = () => {
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <Server size={12} />
-          <span>{provider === 'local' ? 'LM Studio' : 'Gemini'}</span>
+          <span>
+            {provider === 'local' ? 'LM Studio' : provider === 'openrouter' ? 'OpenRouter' : 'Gemini'}
+          </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <Cpu size={12} />

@@ -11,6 +11,9 @@ export const EMBEDDING_MODEL_FALLBACKS = [
 export const EMBEDDING_DIM = 768
 
 export const LOCAL_API_URL_DEFAULT = 'http://localhost:1234/v1'
+export const OPENROUTER_API_URL_DEFAULT = 'https://openrouter.ai/api/v1'
+export const OPENROUTER_LLM_DEFAULT = 'google/gemini-2.0-flash-exp:free'
+export const OPENROUTER_EMBEDDING_DEFAULT = 'openai/text-embedding-3-small'
 
 export const SUPPORTED_EXTS = ['pdf', 'docx', 'pptx'] as const
 

@@ -10,6 +10,7 @@ export const DocumentViewer: React.FC = () => {
   const openTabs = useWorkspaceStore((s) => s.openTabs)
   const activeFileId = useWorkspaceStore((s) => s.activeFileId)
   const files = useWorkspaceStore((s) => s.files)
+  const workspace = useWorkspaceStore((s) => s.workspace)
 
   if (openTabs.length === 0) {
     return (
@@ -27,10 +28,27 @@ export const DocumentViewer: React.FC = () => {
         }}
       >
         <FileQuestion size={40} style={{ opacity: 0.3 }} />
-        <div style={{ fontSize: '13px', fontWeight: 500 }}>Chưa mở tài liệu nào</div>
-        <div style={{ fontSize: '12px', opacity: 0.8 }}>
-          Chọn một tài liệu ở danh sách bên trái để bắt đầu đọc và học tập.
-        </div>
+        {!workspace ? (
+          <>
+            <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text)' }}>
+              Chưa mở thư mục tài liệu
+            </div>
+            <div style={{ fontSize: '12px', opacity: 0.8, textAlign: 'center', maxWidth: 320 }}>
+              Bấm <kbd>Ctrl</kbd>+<kbd>O</kbd> hoặc nút «Mở thư mục» ở phía trên để chọn thư mục
+              chứa PDF / DOCX / PPTX của bạn, sau đó bấm Index để AI đọc tài liệu.
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text)' }}>
+              Chưa mở tài liệu nào
+            </div>
+            <div style={{ fontSize: '12px', opacity: 0.8, textAlign: 'center', maxWidth: 320 }}>
+              Chọn một tài liệu ở danh sách bên trái để bắt đầu đọc. Hỏi AI ở khung chat bên phải —
+              câu trả lời kèm trích dẫn bấm được để nhảy tới đúng trang.
+            </div>
+          </>
+        )}
       </div>
     )
   }

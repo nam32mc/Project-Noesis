@@ -15,7 +15,7 @@ import { vecInsertMany } from '../retrieval/vector-store'
 import { parseFile } from '../parsers'
 import { chunkBlocks } from '../core/chunker'
 import { embedTexts } from '../ai/embedding'
-import { getAi, getProvider } from '../ai/client'
+import { getAi, getProvider, getOpenRouterKey } from '../ai/client'
 import { AppException, toAppError } from '../ai/errors'
 import { logger } from '../logger'
 
@@ -40,12 +40,29 @@ export async function indexWorkspace(
     throw new AppException('NOT_FOUND', `Workspace không tồn tại: ${workspaceId}`)
   }
 
-  // 1. Kiểm tra API key sớm nếu dùng Gemini
+  // 1. Kiểm tra API key sớm nếu dùng Gemini hoặc OpenRouter
   if (getProvider() === 'gemini') {
     try {
       getAi()
     } catch (e) {
-      const err = toAppError(e)
+      const err = toAppError(e, getProvider())
+      emit({
+        workspaceId,
+        phase: 'error',
+        fileName: null,
+        filesDone: 0,
+        filesTotal: 0,
+        chunksDone: 0,
+        chunksTotal: 0,
+        message: err.message
+      })
+      throw e
+    }
+  } else if (getProvider() === 'openrouter') {
+    try {
+      getOpenRouterKey()
+    } catch (e) {
+      const err = toAppError(e, getProvider())
       emit({
         workspaceId,
         phase: 'error',
@@ -222,7 +239,7 @@ export async function indexWorkspace(
 
       filesDone++
     } catch (err) {
-      const appErr = toAppError(err)
+      const appErr = toAppError(err, getProvider())
       logger.error(`Lỗi khi index tệp ${file.name}: ${appErr.message}`, err)
       updateFileStatus(file.id, 'error', appErr.message)
 

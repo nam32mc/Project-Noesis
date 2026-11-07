@@ -10,12 +10,17 @@ export interface PptxSlide {
   images?: string[]
 }
 
+// Ngưỡng an toàn cho payload ảnh qua IPC (tránh treo UI với deck nặng ảnh)
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+const MAX_TOTAL_IMAGE_BYTES = 12 * 1024 * 1024
+
 const decode = (s: string): string =>
   s
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)))
     .replace(/&amp;/g, '&')
 
@@ -35,6 +40,25 @@ function getMimeType(ext: string): string {
     default:
       return 'image/png'
   }
+}
+
+// Chuẩn hoá Target trong .rels về đường dẫn zip tuyệt đối ("ppt/media/x.png").
+// Hỗ trợ: "../media/x.png" (tương đối từ ppt/slides/_rels), "../../media/x.png",
+// "/ppt/media/x.png" và "ppt/media/x.png" (tuyệt đối trong gói).
+function normalizeMediaTarget(target: string): string | null {
+  const parts = target.split(/[\\/]+/).filter((p) => p.length > 0 && p !== '.')
+  // Bỏ các đoạn ".." ở đầu (đường dẫn tương đối từ ppt/slides/_rels)
+  while (parts.length > 0 && parts[0] === '..') {
+    parts.shift()
+  }
+  const joined = parts.join('/')
+  if (joined.startsWith('ppt/media/')) {
+    return joined
+  }
+  if (joined.startsWith('media/')) {
+    return 'ppt/' + joined
+  }
+  return null
 }
 
 function paragraphsOf(xml: string): string[] {
@@ -60,6 +84,7 @@ export async function parsePptxSlides(absPath: string): Promise<PptxSlide[]> {
     .sort((a, b) => a.num - b.num)
 
   const slides: PptxSlide[] = []
+  let usedImageBytes = 0
   for (const [i, f] of files.entries()) {
     const xml = await zip.file(f.name)!.async('string')
     let title = ''
@@ -85,29 +110,31 @@ export async function parsePptxSlides(absPath: string): Promise<PptxSlide[]> {
         const relXml = await relFile.async('string')
         const relMap = new Map<string, string>()
 
-        for (const m of relXml.matchAll(
-          /<Relationship[^>]+Id="([^"]+)"[^>]+Target="([^"]+)"/g
-        )) {
+        for (const m of relXml.matchAll(/<Relationship[^>]+Id="([^"]+)"[^>]+Target="([^"]+)"/g)) {
           relMap.set(m[1], m[2])
         }
-        for (const m of relXml.matchAll(
-          /<Relationship[^>]+Target="([^"]+)"[^>]+Id="([^"]+)"/g
-        )) {
+        for (const m of relXml.matchAll(/<Relationship[^>]+Target="([^"]+)"[^>]+Id="([^"]+)"/g)) {
           relMap.set(m[2], m[1])
         }
 
-        // Tìm các r:embed hoặc r:link trỏ vào hình ảnh trong slide XML
+        // Tìm các r:embed hoặc r:link trỏ vào hình ảnh trong slide XML.
+        // Giới hạn kích thước để payload IPC không quá lớn gây treo UI với deck nặng.
         for (const m of xml.matchAll(/<a:blip[^>]+(?:r:embed|r:link)="([^"]+)"/g)) {
+          if (usedImageBytes >= MAX_TOTAL_IMAGE_BYTES) break
           const rId = m[1]
           const target = relMap.get(rId)
-          if (target && target.includes('media/')) {
-            // Chuẩn hóa đường dẫn tương đối "../media/image1.png" -> "ppt/media/image1.png"
-            const cleanedPath = target.replace(/^\.\.\//, 'ppt/')
-            const imgFile = zip.file(cleanedPath)
+          if (target) {
+            // Chuẩn hoá Target về đường dẫn zip: "../media/image1.png" -> "ppt/media/image1.png"
+            const cleanedPath = normalizeMediaTarget(target)
+            const imgFile = cleanedPath ? zip.file(cleanedPath) : null
             if (imgFile) {
-              const ext = target.split('.').pop() || 'png'
-              const b64 = await imgFile.async('base64')
-              images.push(`data:${getMimeType(ext)};base64,${b64}`)
+              const bytes = await imgFile.async('uint8array')
+              if (bytes.length > 0 && bytes.length <= MAX_IMAGE_BYTES) {
+                usedImageBytes += bytes.length
+                const ext = target.split('.').pop() || 'png'
+                const b64 = Buffer.from(bytes).toString('base64')
+                images.push(`data:${getMimeType(ext)};base64,${b64}`)
+              }
             }
           }
         }

@@ -12,6 +12,7 @@ import { DocumentViewer } from './components/viewer/DocumentViewer'
 import { QuizPanel } from './components/quiz/QuizPanel'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { ToastContainer } from './components/common/ToastContainer'
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 
 export const App: React.FC = () => {
   const sidebarVisible = useUiStore((s) => s.sidebarVisible)
@@ -21,6 +22,8 @@ export const App: React.FC = () => {
   const loadInitial = useWorkspaceStore((s) => s.loadInitial)
   const setIndexProgress = useWorkspaceStore((s) => s.setIndexProgress)
   const handleChatEvent = useChatStore((s) => s.handleEvent)
+
+  useGlobalShortcuts()
 
   useEffect(() => {
     loadSettings()

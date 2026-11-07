@@ -290,7 +290,18 @@ export const useChatStore = create<ChatState>()(
             flushTimer = null
           }
           tokenBuffer = ''
+          const errorMsg: ChatMessage = {
+            id: `err-${Date.now()}`,
+            sessionId: activeSessionId || '',
+            role: 'assistant',
+            content: `⚠️ **Lỗi:** ${event.error.message || 'Không nhận được phản hồi từ mô hình AI.'}`,
+            sources: [],
+            mode,
+            imageThumb: null,
+            createdAt: Date.now()
+          }
           set({
+            messages: [...messages, errorMsg],
             isStreaming: false,
             streamRequestId: null,
             streamText: '',

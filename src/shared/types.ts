@@ -14,7 +14,15 @@ export type FileExt = 'pdf' | 'docx' | 'pptx'
 export type FileStatus = 'pending' | 'indexing' | 'indexed' | 'error' | 'needs_ocr'
 export type ChatMode = 'rag' | 'socratic' | 'snapshot'
 export type RetrievalMode = 'bm25' | 'vector' | 'hybrid'
-export type ApiProvider = 'gemini' | 'local'
+export type ApiProvider = 'gemini' | 'local' | 'openrouter'
+
+export interface ModelOption {
+  id: string
+  name: string
+  vendor?: string
+  contextLength?: number
+  isFree?: boolean
+}
 
 export interface Workspace {
   id: string

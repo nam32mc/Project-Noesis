@@ -8,6 +8,7 @@ import type {
   QuizAttemptResult,
   RetrievalMode,
   ApiProvider,
+  ModelOption,
   ChatEvent,
   IndexProgress
 } from './types'
@@ -27,6 +28,7 @@ export interface IpcInvokeMap {
       embeddingModel: string
       provider: ApiProvider
       localUrl: string
+      rerankEnabled: boolean
     }
   }
   'settings:setKey': { req: { apiKey: string }; res: void }
@@ -34,7 +36,16 @@ export interface IpcInvokeMap {
   'settings:testKey': { req: void; res: { ok: boolean; message: string } }
   'settings:setModels': { req: { llmModel: string; embeddingModel: string }; res: void }
   'settings:setProvider': { req: { provider: ApiProvider; localUrl?: string }; res: void }
-  'models:list': { req: void; res: { llm: string[]; embedding: string[] } }
+  'settings:setRerank': { req: { enabled: boolean }; res: void }
+  'models:list': {
+    req: void
+    res: {
+      llm: string[]
+      embedding: string[]
+      modelOptions?: ModelOption[]
+      embeddingOptions?: ModelOption[]
+    }
+  }
 
   // workspace & file
   'workspace:open': { req: void; res: { workspace: Workspace; files: FileEntry[] } | null }
@@ -135,6 +146,7 @@ export const INVOKE_CHANNELS = [
   'settings:testKey',
   'settings:setModels',
   'settings:setProvider',
+  'settings:setRerank',
   'models:list',
   'workspace:open',
   'workspace:list',

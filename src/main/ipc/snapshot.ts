@@ -7,6 +7,7 @@ import { getSessionById, addMessage, setTitleIfEmpty } from '../db/chat-repo'
 import { streamText } from '../ai/generate'
 import { SNAPSHOT_SYSTEM } from '../ai/prompts'
 import { AppException, toAppError } from '../ai/errors'
+import { getProvider } from '../ai/client'
 import { chatControllers } from './chat'
 
 export function registerSnapshotIpc(): void {
@@ -139,7 +140,7 @@ export function registerSnapshotIpc(): void {
             cited: []
           })
         } catch (err) {
-          const appErr = toAppError(err)
+          const appErr = toAppError(err, getProvider())
           const windows = BrowserWindow.getAllWindows()
           if (windows.length > 0 && !windows[0].isDestroyed()) {
             windows[0].webContents.send('chat:event', {

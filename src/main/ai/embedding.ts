@@ -1,12 +1,19 @@
 import { EMBEDDING_DIM, EMBED_BATCH } from '@shared/constants'
-import { getAi, getModelNames, getProvider, getLocalUrl } from './client'
+import {
+  getAi,
+  getModelNames,
+  getProvider,
+  getLocalUrl,
+  getOpenRouterUrl,
+  getOpenRouterKey
+} from './client'
 import { withRetry } from '../core/retry'
 import { l2normalize } from '../core/vec-math'
 import { AppException } from './errors'
 
 export type EmbedTask = 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY' | 'SEMANTIC_SIMILARITY'
 
-interface LocalEmbeddingResponse {
+interface OpenAiEmbeddingResponse {
   data?: {
     embedding: number[]
     index: number
@@ -16,30 +23,41 @@ interface LocalEmbeddingResponse {
   }
 }
 
-async function embedLocal(texts: string[], signal?: AbortSignal): Promise<Float32Array[]> {
-  const localUrl = getLocalUrl()
+async function embedOpenAiCompatible(
+  provider: 'local' | 'openrouter',
+  texts: string[],
+  signal?: AbortSignal
+): Promise<Float32Array[]> {
   const { embedding } = getModelNames()
+  const isOR = provider === 'openrouter'
+  const baseUrl = isOR ? getOpenRouterUrl() : getLocalUrl()
+  const providerName = isOR ? 'OpenRouter' : 'Local API'
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (isOR) {
+    headers['Authorization'] = `Bearer ${getOpenRouterKey()}`
+  }
 
   const res = await withRetry(
     async () => {
-      const response = await fetch(`${localUrl.replace(/\/+$/, '')}/embeddings`, {
+      const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/embeddings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: embedding,
-          input: texts
+          input: texts,
+          ...(isOR ? { dimensions: EMBEDDING_DIM } : {})
         }),
         signal
       })
 
       if (!response.ok) {
         const text = await response.text()
-        const err = new Error(`Local API embedding thất bại: ${response.status} - ${text}`)
+        const err = new Error(`${providerName} embedding thất bại: ${response.status} - ${text}`)
         ;(err as unknown as { status: number }).status = response.status
         throw err
       }
 
-      return (await response.json()) as LocalEmbeddingResponse
+      return (await response.json()) as OpenAiEmbeddingResponse
     },
     undefined,
     signal
@@ -52,12 +70,22 @@ async function embedLocal(texts: string[], signal?: AbortSignal): Promise<Float3
   if (!res.data || res.data.length !== texts.length) {
     throw new AppException(
       'API_ERROR',
-      `Local embedding trả về ${res.data?.length ?? 0} vectors, yêu cầu ${texts.length}`
+      `${providerName} embedding trả về ${res.data?.length ?? 0} vectors, yêu cầu ${texts.length}`
     )
   }
 
   // Sắp xếp theo index nếu có
   res.data.sort((a, b) => a.index - b.index)
+
+  // Chặn sớm model sai chiều — nếu không, vector ghi vào bảng vec0 FLOAT[768] sẽ lỗi
+  for (const item of res.data) {
+    if (item.embedding.length !== EMBEDDING_DIM) {
+      throw new AppException(
+        'API_ERROR',
+        `Model embedding "${embedding}" trả về ${item.embedding.length} chiều, cần ${EMBEDDING_DIM} (gợi ý: text-embedding-nomic-embed-text-v1.5 hoặc openai/text-embedding-3-small). Đổi model trong Cài đặt rồi index lại.`
+      )
+    }
+  }
 
   return res.data.map((item) => l2normalize(item.embedding))
 }
@@ -95,8 +123,8 @@ export async function embedTexts(
   if (texts.length === 0) return []
 
   const provider = getProvider()
-  if (provider === 'local') {
-    return await embedLocal(texts, signal)
+  if (provider === 'local' || provider === 'openrouter') {
+    return await embedOpenAiCompatible(provider, texts, signal)
   }
 
   const out: Float32Array[] = []
@@ -143,8 +171,8 @@ export async function embedTexts(
 
 export async function embedQuery(q: string, signal?: AbortSignal): Promise<Float32Array> {
   const provider = getProvider()
-  if (provider === 'local') {
-    const results = await embedLocal([q], signal)
+  if (provider === 'local' || provider === 'openrouter') {
+    const results = await embedOpenAiCompatible(provider, [q], signal)
     return results[0]
   }
 

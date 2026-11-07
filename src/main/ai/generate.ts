@@ -1,5 +1,12 @@
 import type { Content } from '@google/genai'
-import { getAi, getModelNames, getProvider, getLocalUrl } from './client'
+import {
+  getAi,
+  getModelNames,
+  getProvider,
+  getLocalUrl,
+  getOpenRouterUrl,
+  getOpenRouterKey
+} from './client'
 import { withRetry } from '../core/retry'
 import { AppException } from './errors'
 
@@ -54,20 +61,45 @@ function convertContentsToOpenAi(system: string, contents: Content[]): OpenAiMes
   return messages
 }
 
-async function streamLocalText(
+function getOpenAiConfig(provider: 'local' | 'openrouter'): {
+  baseUrl: string
+  headers: Record<string, string>
+  providerName: string
+} {
+  if (provider === 'openrouter') {
+    return {
+      baseUrl: getOpenRouterUrl(),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getOpenRouterKey()}`,
+        'HTTP-Referer': 'https://project-noesis.local',
+        'X-Title': 'Project Noesis'
+      },
+      providerName: 'OpenRouter'
+    }
+  }
+  return {
+    baseUrl: getLocalUrl(),
+    headers: { 'Content-Type': 'application/json' },
+    providerName: 'Local API'
+  }
+}
+
+async function streamOpenAiText(
+  provider: 'local' | 'openrouter',
   opts: { system: string; contents: Content[]; temperature?: number },
   onToken: (t: string) => void,
   signal: AbortSignal
 ): Promise<string> {
-  const localUrl = getLocalUrl()
+  const { baseUrl, headers, providerName } = getOpenAiConfig(provider)
   const { llm } = getModelNames()
   const messages = convertContentsToOpenAi(opts.system, opts.contents)
 
   const res = await withRetry(
     async () => {
-      const response = await fetch(`${localUrl.replace(/\/+$/, '')}/chat/completions`, {
+      const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: llm,
           messages,
@@ -79,7 +111,7 @@ async function streamLocalText(
 
       if (!response.ok) {
         const text = await response.text()
-        const err = new Error(`Local API chat thất bại: ${response.status} - ${text}`)
+        const err = new Error(`${providerName} chat thất bại: ${response.status} - ${text}`)
         ;(err as unknown as { status: number }).status = response.status
         throw err
       }
@@ -92,7 +124,7 @@ async function streamLocalText(
 
   const reader = res.body?.getReader()
   if (!reader) {
-    throw new AppException('API_ERROR', 'Không thể đọc luồng phản hồi từ Local API')
+    throw new AppException('API_ERROR', `Không thể đọc luồng phản hồi từ ${providerName}`)
   }
 
   const decoder = new TextDecoder()
@@ -114,14 +146,22 @@ async function streamLocalText(
         if (trimmed.startsWith('data: ')) {
           try {
             const data = JSON.parse(trimmed.slice(6)) as {
-              choices?: { delta?: { content?: string } }[]
+              choices?: {
+                delta?: { content?: string; reasoning?: string; reasoning_content?: string }
+              }[]
+              error?: { message?: string }
             }
-            const token = data.choices?.[0]?.delta?.content
+            if (data.error?.message) {
+              throw new AppException('API_ERROR', `${providerName}: ${data.error.message}`)
+            }
+            const delta = data.choices?.[0]?.delta
+            const token = delta?.content || delta?.reasoning_content || delta?.reasoning
             if (token) {
               fullText += token
               onToken(token)
             }
-          } catch {
+          } catch (e) {
+            if (e instanceof AppException) throw e
             // bỏ qua dòng json không hợp lệ
           }
         }
@@ -131,27 +171,34 @@ async function streamLocalText(
     reader.releaseLock()
   }
 
+  if (!signal.aborted && !fullText.trim()) {
+    throw new AppException(
+      'API_ERROR',
+      `Mô hình "${llm}" không trả về nội dung nào. Mô hình có thể đang quá tải hoặc hết lượt miễn phí, hãy thử lại hoặc đổi mô hình khác.`
+    )
+  }
+
   return fullText
 }
 
-async function generateOnceLocal(
+async function generateOnceOpenAi(
+  provider: 'local' | 'openrouter',
   opts: { system: string; contents: Content[]; json?: boolean; temperature?: number },
   signal?: AbortSignal
 ): Promise<string> {
-  const localUrl = getLocalUrl()
+  const { baseUrl, headers, providerName } = getOpenAiConfig(provider)
   const { llm } = getModelNames()
   const messages = convertContentsToOpenAi(opts.system, opts.contents)
 
   const res = await withRetry(
     async () => {
-      const response = await fetch(`${localUrl.replace(/\/+$/, '')}/chat/completions`, {
+      const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: llm,
           messages,
           temperature: opts.temperature ?? 0,
-          response_format: opts.json ? { type: 'json_object' } : undefined,
           stream: false
         }),
         signal
@@ -159,7 +206,7 @@ async function generateOnceLocal(
 
       if (!response.ok) {
         const text = await response.text()
-        const err = new Error(`Local API generate thất bại: ${response.status} - ${text}`)
+        const err = new Error(`${providerName} generate thất bại: ${response.status} - ${text}`)
         ;(err as unknown as { status: number }).status = response.status
         throw err
       }
@@ -172,7 +219,11 @@ async function generateOnceLocal(
     signal
   )
 
-  return res.choices?.[0]?.message?.content || ''
+  // Lọc sạch reasoning tags <think> trước khi trả về nơi cần JSON hoặc text
+  return (res.choices?.[0]?.message?.content || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<\/?think>/gi, '')
+    .trim()
 }
 
 export async function streamText(
@@ -181,8 +232,8 @@ export async function streamText(
   signal: AbortSignal
 ): Promise<string> {
   const provider = getProvider()
-  if (provider === 'local') {
-    return await streamLocalText(opts, onToken, signal)
+  if (provider === 'local' || provider === 'openrouter') {
+    return await streamOpenAiText(provider, opts, onToken, signal)
   }
 
   const stream = await withRetry(
@@ -217,8 +268,8 @@ export async function generateOnce(
   signal?: AbortSignal
 ): Promise<string> {
   const provider = getProvider()
-  if (provider === 'local') {
-    return await generateOnceLocal(opts, signal)
+  if (provider === 'local' || provider === 'openrouter') {
+    return await generateOnceOpenAi(provider, opts, signal)
   }
 
   const res = await withRetry(

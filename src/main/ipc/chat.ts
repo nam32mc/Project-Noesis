@@ -14,6 +14,8 @@ import {
 } from '../db/chat-repo'
 import { runRag } from '../rag/rag-pipeline'
 import { AppException, toAppError } from '../ai/errors'
+import { getProvider, getModelNames } from '../ai/client'
+import { logger } from '../logger'
 import { HISTORY_MESSAGES } from '@shared/constants'
 
 export const chatControllers = new Map<string, AbortController>()
@@ -111,7 +113,11 @@ export function registerChatIpc(): void {
         controller.signal
       )
         .catch((err) => {
-          const appErr = toAppError(err)
+          logger.error(
+            `Lỗi trong luồng chat (sessionId: ${req.sessionId}, model: ${getModelNames().llm}): ${err instanceof Error ? err.message : String(err)}`,
+            err
+          )
+          const appErr = toAppError(err, getProvider())
           const windows = BrowserWindow.getAllWindows()
           if (windows.length > 0 && !windows[0].isDestroyed()) {
             windows[0].webContents.send('chat:event', {

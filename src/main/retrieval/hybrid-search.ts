@@ -6,6 +6,14 @@ import { vecSearch } from './vector-store'
 import { embedQuery } from '../ai/embedding'
 import { rrf } from '../core/rrf'
 
+// Cache embedding truy vấn theo câu hỏi — eval chạy 1 câu × nhiều mode không embed lại
+// (plan W10-T2). Đổi model embedding phải xoá (settings:setModels gọi clearQueryVecCache).
+const queryVecCache = new Map<string, Float32Array>()
+
+export function clearQueryVecCache(): void {
+  queryVecCache.clear()
+}
+
 export async function retrieveIds(
   db: Database.Database,
   workspaceId: string,
@@ -14,16 +22,15 @@ export async function retrieveIds(
   signal?: AbortSignal
 ): Promise<number[]> {
   const fts = mode === 'vector' ? [] : ftsSearch(db, workspaceId, query, SEARCH.ftsTopK)
-  const vec =
-    mode === 'bm25'
-      ? []
-      : vecSearch(
-          db,
-          workspaceId,
-          await embedQuery(query, signal),
-          SEARCH.vecTopK,
-          SEARCH.vecOverfetch
-        )
+
+  let qv = queryVecCache.get(query)
+  if (!qv) {
+    qv = await embedQuery(query, signal)
+    if (queryVecCache.size > 300) queryVecCache.clear()
+    queryVecCache.set(query, qv)
+  }
+
+  const vec = mode === 'bm25' ? [] : vecSearch(db, workspaceId, qv, SEARCH.vecTopK, SEARCH.vecOverfetch)
 
   if (mode === 'bm25') return fts.slice(0, SEARCH.fuseTopK)
   if (mode === 'vector') return vec.slice(0, SEARCH.fuseTopK)

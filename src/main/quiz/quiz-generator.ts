@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { basename } from 'path'
 import { getDb } from '../db/connection'
 import { generateOnce } from '../ai/generate'
 import { QUIZ_SYSTEM } from '../ai/prompts'
@@ -13,7 +14,6 @@ import type { ChunkRow } from '../db/chunk-repo'
 interface RawDbChunk {
   id: number
   fileId: string
-  fileName: string
   relPath: string
   chunkIndex: number
   content: string
@@ -44,7 +44,6 @@ export async function generateQuiz(
     SELECT
       c.id,
       c.file_id as fileId,
-      f.name as fileName,
       f.rel_path as relPath,
       c.chunk_index as chunkIndex,
       c.content,
@@ -75,7 +74,7 @@ export async function generateQuiz(
     id: c.id,
     fileId: c.fileId,
     relPath: c.relPath,
-    fileName: c.fileName,
+    fileName: basename(c.relPath),
     chunkIndex: c.chunkIndex,
     content: c.content,
     heading: c.heading,
@@ -195,7 +194,7 @@ ${contextBlock}`
   // Định dạng tiêu đề: "Đề dd/MM HH:mm — Tên file (+n)"
   const now = new Date()
   const dateStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  const firstFileName = allChunks[0]?.fileName || 'Tài liệu'
+  const firstFileName = allChunks[0] ? basename(allChunks[0].relPath) : 'Tài liệu'
   const extraFiles = a.fileIds.length > 1 ? ` (+${a.fileIds.length - 1})` : ''
   const countNote = questions.length < a.count ? ` (${questions.length}/${a.count} câu)` : ''
   const title = `Đề ${dateStr} — ${firstFileName}${extraFiles}${countNote}`

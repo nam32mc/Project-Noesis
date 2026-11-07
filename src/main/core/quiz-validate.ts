@@ -13,6 +13,8 @@ export type RawQuestion = z.infer<typeof rawQuestionSchema>
 export function parseQuizJson(text: string): RawQuestion[] {
   const cleaned = text
     .trim()
+    .replace(/<think>[\s\S]*?<\/think>/gi, '') // model reasoning có thể nhét khối think vào JSON
+    .replace(/<\/?think>/gi, '')
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/, '')
   const data: unknown = JSON.parse(cleaned) // ném lỗi nếu không phải JSON

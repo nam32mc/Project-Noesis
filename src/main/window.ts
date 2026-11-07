@@ -1,6 +1,7 @@
 import { BrowserWindow, shell } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
+import { logger } from './logger'
 
 export function createMainWindow(): BrowserWindow {
   const mainWindow = new BrowserWindow({
@@ -22,6 +23,14 @@ export function createMainWindow(): BrowserWindow {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+  })
+
+  // Renderer crash → ghi log + tải lại (plan W9-T3 dòng 18)
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    logger.error(`Render process gone: reason=${details.reason} exitCode=${details.exitCode}`)
+    if (details.reason !== 'clean-exit' && !mainWindow.isDestroyed()) {
+      mainWindow.reload()
+    }
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {

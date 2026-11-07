@@ -2,15 +2,21 @@ import { safeStorage } from 'electron'
 import { getMeta, setMeta, deleteMeta } from '../db/meta-repo'
 import { AppException } from './errors'
 
-export function saveKey(plain: string): void {
+function getMetaKey(provider?: string): string {
+  return provider === 'openrouter' ? 'openrouter_key_enc' : 'gemini_key_enc'
+}
+
+export function saveKey(plain: string, provider?: string): void {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new AppException('INTERNAL', 'Hệ điều hành không hỗ trợ mã hoá khoá.')
   }
-  setMeta('gemini_key_enc', safeStorage.encryptString(plain.trim()).toString('base64'))
+  const metaKey = getMetaKey(provider)
+  setMeta(metaKey, safeStorage.encryptString(plain.trim()).toString('base64'))
 }
 
-export function loadKey(): string | null {
-  const b64 = getMeta('gemini_key_enc')
+export function loadKey(provider?: string): string | null {
+  const metaKey = getMetaKey(provider)
+  const b64 = getMeta(metaKey)
   if (!b64) return null
   try {
     return safeStorage.decryptString(Buffer.from(b64, 'base64'))
@@ -19,10 +25,26 @@ export function loadKey(): string | null {
   }
 }
 
-export function clearKey(): void {
-  deleteMeta('gemini_key_enc')
+export function clearKey(provider?: string): void {
+  deleteMeta(getMetaKey(provider))
 }
 
-export function hasKey(): boolean {
-  return loadKey() !== null
+export function hasKey(provider?: string): boolean {
+  return loadKey(provider) !== null
+}
+
+export function saveOpenRouterKey(plain: string): void {
+  saveKey(plain, 'openrouter')
+}
+
+export function loadOpenRouterKey(): string | null {
+  return loadKey('openrouter')
+}
+
+export function clearOpenRouterKey(): void {
+  clearKey('openrouter')
+}
+
+export function hasOpenRouterKey(): boolean {
+  return hasKey('openrouter')
 }

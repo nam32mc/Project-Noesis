@@ -2,6 +2,7 @@ import React, { useRef, useEffect } from 'react'
 import { Send, Square, GraduationCap, MessageSquare } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { FOCUS_CHAT_EVENT } from '../../hooks/useGlobalShortcuts'
 
 interface ChatInputProps {
   value: string
@@ -25,6 +26,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`
   }, [value])
 
+  // Ctrl+K → focus ô chat (plan W9-T5)
+  useEffect(() => {
+    const focus = (): void => textareaRef.current?.focus()
+    window.addEventListener(FOCUS_CHAT_EVENT, focus)
+    return () => window.removeEventListener(FOCUS_CHAT_EVENT, focus)
+  }, [])
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
       e.preventDefault()
@@ -39,7 +47,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
     }
   }
 
-  const disabled = !workspace
+  // Khoá ô nhập khi đang stream — chỉ còn nút Dừng (plan W9-T3 dòng 14)
+  const disabled = !workspace || isStreaming
 
   return (
     <div
@@ -57,7 +66,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           <button
             type="button"
-            title="Chế độ RAG: Trả lời trực tiếp dựa trên tài liệu kèm trích dẫn"
+            title="Trò chuyện: trợ lý AI tổng hợp — tự đọc tài liệu kèm trích dẫn khi câu hỏi liên quan"
             onClick={() => setMode('rag')}
             style={{
               display: 'inline-flex',
@@ -73,7 +82,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
             }}
           >
             <MessageSquare size={12} />
-            <span>Trực tiếp (RAG)</span>
+            <span>Trò chuyện</span>
           </button>
 
           <button

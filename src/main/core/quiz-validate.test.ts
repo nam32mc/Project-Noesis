@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseQuizJson, shuffleOptions, type RawQuestion } from './quiz-validate'
+import { parseQuizJson, sanitizeQuizText, shuffleOptions, type RawQuestion } from './quiz-validate'
 
 describe('quiz-validate', () => {
   it('parses valid JSON into raw questions', () => {
@@ -120,5 +120,37 @@ describe('quiz-validate', () => {
     const shuffled = shuffleOptions(q, mockRnd)
     expect(shuffled.options).toHaveLength(4)
     expect(shuffled.options[shuffled.correctIndex]).toBe(originalAnswer)
+  })
+
+  it('sanitizes leaked internal chunk refs C1..C5 from questions and explanations', () => {
+    expect(
+      sanitizeQuizText('Theo đoạn tài liệu C3, hàm Lagrangian L được định nghĩa như thế nào?')
+    ).toBe('Hàm Lagrangian L được định nghĩa như thế nào?')
+    expect(sanitizeQuizText('Công thức Euler-Lagrange [C1] có dạng nào?')).toBe(
+      'Công thức Euler-Lagrange có dạng nào?'
+    )
+    expect(sanitizeQuizText('Đoạn C3 khẳng định hàm L là hiệu động năng và thế năng.')).toBe(
+      'Tài liệu khẳng định hàm L là hiệu động năng và thế năng.'
+    )
+    expect(sanitizeQuizText('Khái niệm này (theo đoạn C2) áp dụng cho hệ kín.')).toBe(
+      'Khái niệm này áp dụng cho hệ kín.'
+    )
+
+    const json = JSON.stringify({
+      questions: [
+        {
+          question: 'Theo đoạn tài liệu C3, hàm Lagrangian L được định nghĩa như thế nào?',
+          options: ['T - V', 'T + V', 'V - T', '2T - V'],
+          correctIndex: 0,
+          explanation: 'Đoạn C3 khẳng định $L = T - V$ [C3].',
+          ref: 'C3'
+        }
+      ]
+    })
+    const res = parseQuizJson(json)
+    expect(res).toHaveLength(1)
+    expect(res[0].question).toBe('Hàm Lagrangian L được định nghĩa như thế nào?')
+    expect(res[0].explanation).toBe('Tài liệu khẳng định $L = T - V$.')
+    expect(res[0].ref).toBe('C3')
   })
 })

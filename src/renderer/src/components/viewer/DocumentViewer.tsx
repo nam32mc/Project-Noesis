@@ -5,6 +5,7 @@ import { TabBar } from './TabBar'
 import { PDFViewer } from './PDFViewer'
 import { DocxViewer } from './DocxViewer'
 import { PptxViewer } from './PptxViewer'
+import { LessonViewer } from './LessonViewer'
 
 export const DocumentViewer: React.FC = () => {
   const openTabs = useWorkspaceStore((s) => s.openTabs)
@@ -68,7 +69,8 @@ export const DocumentViewer: React.FC = () => {
 
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
         {openTabs.map((tab) => {
-          const file = files.find((f) => f.id === tab.fileId)
+          const isLesson = tab.fileId.startsWith('lesson:')
+          const file = isLesson ? undefined : files.find((f) => f.id === tab.fileId)
           const isActive = activeFileId === tab.fileId
 
           return (
@@ -81,10 +83,13 @@ export const DocumentViewer: React.FC = () => {
                 width: '100%'
               }}
             >
+              {isLesson && (
+                <LessonViewer lessonId={tab.fileId.slice('lesson:'.length)} active={isActive} />
+              )}
               {file?.ext === 'pdf' && <PDFViewer fileId={tab.fileId} active={isActive} />}
               {file?.ext === 'docx' && <DocxViewer fileId={tab.fileId} active={isActive} />}
               {file?.ext === 'pptx' && <PptxViewer fileId={tab.fileId} active={isActive} />}
-              {!file && (
+              {!file && !isLesson && (
                 <div
                   style={{
                     display: 'flex',

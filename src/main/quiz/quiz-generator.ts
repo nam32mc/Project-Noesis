@@ -128,6 +128,7 @@ export async function generateQuiz(
 Yêu cầu:
 - Mỗi câu có đúng 4 lựa chọn, chỉ 1 đáp án đúng, các lựa chọn gây nhiễu phải hợp lý, không trùng nhau.
 - Mỗi câu dựa vào ĐÚNG MỘT đoạn tài liệu; ghi mã đoạn đó ở trường "ref" (ví dụ "C1"). Mỗi đoạn dùng tối đa 1 câu.
+- TUYỆT ĐỐI KHÔNG nhắc mã đoạn (C1, C2, [C1], "theo đoạn tài liệu C3"...) trong nội dung "question", "options" hay "explanation". Câu hỏi và giải thích phải tự đủ nghĩa khi đọc độc lập.
 - "explanation": 1-3 câu giải thích tại sao đúng, bám sát tài liệu.
 - Công thức viết LaTeX trong $...$. Tiếng Việt.
 - "correctIndex" là chỉ số 0-3 của đáp án đúng trong "options".
@@ -143,7 +144,8 @@ ${contextBlock}`
           system: QUIZ_SYSTEM,
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           json: true,
-          temperature: 0.4
+          temperature: 0.4,
+          disableThinking: true
         },
         signal
       )

@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useCallback } from 'react'
 import { Plus, Trash2, MessageSquare, Bot } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { ChatMessage } from './ChatMessage'
-import { ChatInput } from './ChatInput'
+import { ChatInput, type ChatInputHandle } from './ChatInput'
 import { QuickChips } from './QuickChips'
 import { MarkdownView } from './MarkdownView'
 
 export const ChatPanel: React.FC = () => {
-  const [inputText, setInputText] = useState('')
+  const inputRef = useRef<ChatInputHandle>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const isNearBottomRef = useRef(true)
 
@@ -48,10 +48,16 @@ export const ChatPanel: React.FC = () => {
     }
   }, [messages, streamText])
 
-  const handleSend = (text: string): void => {
-    setInputText('')
-    void send(text)
-  }
+  const handleSend = useCallback(
+    (text: string): void => {
+      void send(text)
+    },
+    [send]
+  )
+
+  const handleSelectChip = useCallback((chip: string): void => {
+    inputRef.current?.setText(chip)
+  }, [])
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
 
@@ -185,7 +191,7 @@ export const ChatPanel: React.FC = () => {
         }}
       >
         {messages.length === 0 && !isStreaming ? (
-          <QuickChips onSelect={setInputText} />
+          <QuickChips onSelect={handleSelectChip} />
         ) : (
           messages.map((msg, i) => (
             <ChatMessage key={msg.id} message={msg} isLast={i === messages.length - 1} />
@@ -272,7 +278,7 @@ export const ChatPanel: React.FC = () => {
       </div>
 
       {/* Ô nhập câu hỏi */}
-      <ChatInput value={inputText} onChange={setInputText} onSend={handleSend} />
+      <ChatInput ref={inputRef} onSend={handleSend} />
     </div>
   )
 }

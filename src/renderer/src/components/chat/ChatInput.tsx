@@ -1,22 +1,42 @@
-import React, { useRef, useEffect } from 'react'
-import { Send, Square, GraduationCap, MessageSquare } from 'lucide-react'
+import React, { useRef, useEffect, useState, forwardRef, useImperativeHandle } from 'react'
+import { Send, Square, GraduationCap, MessageSquare, Sparkles } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { FOCUS_CHAT_EVENT } from '../../hooks/useGlobalShortcuts'
 
+export interface ChatInputHandle {
+  setText: (val: string) => void
+}
+
 interface ChatInputProps {
-  value: string
-  onChange: (val: string) => void
   onSend: (text: string) => void
 }
 
-export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend }) => {
+export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }, ref) => {
+  const [value, setValue] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const isStreaming = useChatStore((s) => s.isStreaming)
   const cancel = useChatStore((s) => s.cancel)
   const mode = useChatStore((s) => s.mode)
   const setMode = useChatStore((s) => s.setMode)
+  const depth = useChatStore((s) => s.depth)
+  const setDepth = useChatStore((s) => s.setDepth)
   const workspace = useWorkspaceStore((s) => s.workspace)
+
+  useImperativeHandle(ref, () => ({
+    setText: (val: string) => {
+      setValue(val)
+      textareaRef.current?.focus()
+    }
+  }))
+
+  const submitCurrent = (): void => {
+    const trimmed = value.trim()
+    if (!isStreaming && trimmed) {
+      setValue('')
+      onSend(trimmed)
+    }
+  }
 
   // Tự động điều chỉnh chiều cao textarea theo nội dung
   useEffect(() => {
@@ -36,14 +56,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
       e.preventDefault()
-      if (!isStreaming && value.trim()) {
-        onSend(value)
-      }
+      submitCurrent()
     } else if (e.key === 'Enter' && e.ctrlKey) {
       e.preventDefault()
-      if (!isStreaming && value.trim()) {
-        onSend(value)
-      }
+      submitCurrent()
     }
   }
 
@@ -61,9 +77,38 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
         gap: '8px'
       }}
     >
-      {/* Mode switcher bar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+      {/* Mode switcher & Answer depth bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '6px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            title="Chế độ Trực quan (Mặc định): Tự động thiết kế trang bài giảng HTML & đồ thị tương tác mở ở khung giữa"
+            onClick={() => setMode('visual')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '3px 8px',
+              fontSize: '11px',
+              borderRadius: 'var(--radius)',
+              border: 'none',
+              background: mode === 'visual' ? 'var(--bg-active)' : 'transparent',
+              color: mode === 'visual' ? 'var(--text-strong)' : 'var(--text-muted)',
+              cursor: 'pointer'
+            }}
+          >
+            <Sparkles size={12} style={{ color: mode === 'visual' ? '#f59e0b' : 'inherit' }} />
+            <span>Trực quan</span>
+          </button>
+
           <button
             type="button"
             title="Trò chuyện: trợ lý AI tổng hợp — tự đọc tài liệu kèm trích dẫn khi câu hỏi liên quan"
@@ -106,6 +151,59 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
             <span>Gợi mở (Socratic)</span>
           </button>
         </div>
+
+        <div
+          role="group"
+          aria-label="Độ sâu câu trả lời"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '2px',
+            padding: '1px',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius)'
+          }}
+        >
+          {(
+            [
+              {
+                id: 'concise',
+                label: 'Ngắn',
+                title: 'Ngắn gọn: đi thẳng ý chính & công thức cốt lõi'
+              },
+              {
+                id: 'balanced',
+                label: 'Vừa',
+                title: 'Cân bằng: giải thích rõ khái niệm và ý nghĩa công thức'
+              },
+              {
+                id: 'detailed',
+                label: 'Giảng kỹ',
+                title:
+                  'Giảng chi tiết như gia sư: trực giác → công thức & từng ký hiệu → ví dụ → lưu ý'
+              }
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              title={opt.title}
+              onClick={() => setDepth(opt.id)}
+              style={{
+                padding: '2px 7px',
+                fontSize: '11px',
+                borderRadius: 'calc(var(--radius) - 2px)',
+                border: 'none',
+                background: depth === opt.id ? 'var(--bg-active)' : 'transparent',
+                color: depth === opt.id ? 'var(--text-strong)' : 'var(--text-muted)',
+                fontWeight: depth === opt.id ? 600 : 400,
+                cursor: 'pointer'
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div
@@ -123,12 +221,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
           ref={textareaRef}
           value={value}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={
             !workspace
               ? 'Vui lòng mở thư mục workspace để bắt đầu hỏi đáp...'
-              : 'Đặt câu hỏi về tài liệu (Enter gửi, Shift+Enter xuống dòng)...'
+              : mode === 'visual'
+                ? 'Nhập chủ đề muốn học trực quan, vd: Dạy tôi về đạo hàm... (Enter gửi)'
+                : 'Đặt câu hỏi về tài liệu (Enter gửi, Shift+Enter xuống dòng)...'
           }
           rows={1}
           style={{
@@ -170,9 +270,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
             type="button"
             title="Gửi câu hỏi"
             disabled={disabled || !value.trim()}
-            onClick={() => {
-              if (value.trim()) onSend(value)
-            }}
+            onClick={submitCurrent}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -195,4 +293,5 @@ export const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend })
       </div>
     </div>
   )
-}
+})
+ChatInput.displayName = 'ChatInput'

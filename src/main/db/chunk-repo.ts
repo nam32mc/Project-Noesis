@@ -147,3 +147,31 @@ export function countByWorkspace(db: Database.Database, workspaceId: string): nu
 
   return row?.cnt ?? 0
 }
+
+export function getSampleChunksByFile(
+  db: Database.Database,
+  fileId: string,
+  limit: number
+): ChunkRow[] {
+  if (limit <= 0) return []
+  const candidates = db
+    .prepare(
+      `SELECT id, LENGTH(content) as len
+       FROM chunks
+       WHERE file_id = ?
+       ORDER BY chunk_index ASC
+       LIMIT ?`
+    )
+    .all(fileId, limit * 3) as { id: number; len: number }[]
+
+  if (candidates.length === 0) return []
+  const substantial = candidates.filter((c) => c.len >= 100)
+  const pool = substantial.length >= limit ? substantial : candidates
+
+  const step = Math.max(1, Math.floor(pool.length / limit))
+  const pickedIds: number[] = []
+  for (let i = 0; i < pool.length && pickedIds.length < limit; i += step) {
+    pickedIds.push(pool[i].id)
+  }
+  return getChunksByIds(db, pickedIds)
+}

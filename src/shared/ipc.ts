@@ -9,8 +9,10 @@ import type {
   RetrievalMode,
   ApiProvider,
   ModelOption,
+  AnswerDepth,
   ChatEvent,
-  IndexProgress
+  IndexProgress,
+  VisualLesson
 } from './types'
 
 export interface IpcInvokeMap {
@@ -88,10 +90,19 @@ export interface IpcInvokeMap {
   'chat:deleteSession': { req: { sessionId: string }; res: void }
   'chat:getMessages': { req: { sessionId: string }; res: ChatMessage[] }
   'chat:send': {
-    req: { sessionId: string; text: string; mode: 'rag' | 'socratic'; reveal?: boolean }
+    req: {
+      sessionId: string
+      text: string
+      mode: 'rag' | 'socratic' | 'visual'
+      depth?: AnswerDepth
+      reveal?: boolean
+    }
     res: { requestId: string }
   }
   'chat:cancel': { req: { requestId: string }; res: void }
+  'lesson:get': { req: { lessonId: string }; res: VisualLesson | null }
+  'lesson:saveHtml': { req: { lessonId: string }; res: { savedPath: string | null } }
+  'lesson:fixHtml': { req: { lessonId: string; errorMessage: string }; res: VisualLesson }
   'snapshot:ask': {
     req: {
       sessionId: string
@@ -164,6 +175,9 @@ export const INVOKE_CHANNELS = [
   'chat:getMessages',
   'chat:send',
   'chat:cancel',
+  'lesson:get',
+  'lesson:saveHtml',
+  'lesson:fixHtml',
   'snapshot:ask',
   'quiz:generate',
   'quiz:get',

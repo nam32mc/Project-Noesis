@@ -38,7 +38,7 @@ export async function llmRerank(
       rows.map((r, i) => `[${i + 1}] ${r.content.slice(0, 300)}`).join('\n')
     const contents: Content[] = [{ role: 'user', parts: [{ text: user }] }]
     const text = await generateOnce(
-      { system: RERANK_SYSTEM, contents, json: true, temperature: 0 },
+      { system: RERANK_SYSTEM, contents, json: true, temperature: 0, disableThinking: true },
       signal
     )
     const { ranking } = rankingSchema.parse(parseLooseJson(text))

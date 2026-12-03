@@ -13,6 +13,7 @@ interface WorkspaceState {
   workspace: Workspace | null
   files: FileEntry[]
   openTabs: { fileId: string }[]
+  lessonTitles: Record<string, string>
   activeFileId: string | null
   pendingJump: PendingJump | null
   isLoading: boolean
@@ -21,6 +22,7 @@ interface WorkspaceState {
   openFolder: () => Promise<void>
   reload: () => Promise<void>
   openFile: (fileId: string) => void
+  openLesson: (lessonId: string, fallbackTitle?: string) => Promise<void>
   closeTab: (fileId: string) => void
   setActive: (fileId: string) => void
   jumpToSource: (src: SourceRef) => void
@@ -35,6 +37,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   workspace: null,
   files: [],
   openTabs: [],
+  lessonTitles: {},
   activeFileId: null,
   pendingJump: null,
   isLoading: false,
@@ -50,6 +53,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           workspace: res.workspace,
           files: res.files,
           openTabs: [],
+          lessonTitles: {},
           activeFileId: null,
           isLoading: false
         })
@@ -96,8 +100,43 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
+  openLesson: async (lessonId: string, fallbackTitle?: string) => {
+    try {
+      const lesson = await ipc('lesson:get', { lessonId })
+      if (!lesson) {
+        useUiStore
+          .getState()
+          .addToast(
+            'warning',
+            'Bài giảng tạm này đã được tự động dọn khỏi bộ nhớ đệm. Hãy gửi lại câu hỏi để tạo mới.'
+          )
+        return
+      }
+
+      const tabId = `lesson:${lesson.id}`
+      const { openTabs, lessonTitles } = get()
+      const exists = openTabs.some((t) => t.fileId === tabId)
+      const newTabs = exists ? openTabs : [...openTabs, { fileId: tabId }]
+      const title = lesson.title || fallbackTitle || 'Bài giảng trực quan'
+
+      set({
+        openTabs: newTabs,
+        lessonTitles: { ...lessonTitles, [tabId]: title },
+        activeFileId: tabId
+      })
+
+      if (useUiStore.getState().centerView !== 'documents') {
+        useUiStore.getState().setCenterView('documents')
+      }
+    } catch (err) {
+      useUiStore
+        .getState()
+        .addToast('error', err instanceof Error ? err.message : 'Không thể mở bài giảng trực quan')
+    }
+  },
+
   closeTab: (fileId: string) => {
-    const { openTabs, activeFileId } = get()
+    const { openTabs, activeFileId, lessonTitles } = get()
     const idx = openTabs.findIndex((t) => t.fileId === fileId)
     if (idx === -1) return
 
@@ -111,6 +150,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       } else {
         nextActive = null
       }
+    }
+
+    if (fileId.startsWith('lesson:') && fileId in lessonTitles) {
+      const nextTitles = { ...lessonTitles }
+      delete nextTitles[fileId]
+      set({
+        openTabs: newTabs,
+        lessonTitles: nextTitles,
+        activeFileId: nextActive
+      })
+      return
     }
 
     set({

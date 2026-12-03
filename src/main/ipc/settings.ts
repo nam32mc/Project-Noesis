@@ -1,12 +1,77 @@
 import { z } from 'zod'
+import type { GoogleGenAI } from '@google/genai'
 import { handle } from './register'
 import { saveKey, clearKey, hasKey, loadKey } from '../ai/key-store'
-import { getAi, getModelNames, getProvider, getLocalUrl } from '../ai/client'
-import { setMeta, getMeta } from '../db/meta-repo'
+import {
+  getAi,
+  getModelNames,
+  getProvider,
+  getLocalUrl,
+  resetCachedAi,
+  getGeminiUseVertex,
+  createGoogleGenAiClient,
+  filterChatAndEmbeddingModels
+} from '../ai/client'
+import { setMeta, getMeta, deleteMeta } from '../db/meta-repo'
 import { getDb } from '../db/connection'
 import { clearQueryVecCache } from '../retrieval/hybrid-search'
-import { EMBEDDING_DIM } from '@shared/constants'
+import {
+  EMBEDDING_DIM,
+  LLM_MODEL_DEFAULT,
+  LLM_MODEL_FALLBACKS,
+  EMBEDDING_MODEL_DEFAULT,
+  EMBEDDING_MODEL_FALLBACKS
+} from '@shared/constants'
 import type { ModelOption } from '@shared/types'
+
+async function discoverGeminiModels(apiKey: string): Promise<{
+  ai: GoogleGenAI
+  useVertex: boolean
+  llm: string[]
+  embedding: string[]
+  fromApi: boolean
+}> {
+  const preferred = getGeminiUseVertex()
+  const attempts = [preferred, !preferred]
+
+  for (const useVertex of attempts) {
+    try {
+      const ai = createGoogleGenAiClient(apiKey, useVertex)
+      const pager = await ai.models.list({ config: { pageSize: 100 } })
+      const raw: { name?: string; supportedActions?: string[] }[] = []
+      for await (const m of pager) {
+        raw.push({ name: m.name, supportedActions: m.supportedActions })
+        if (raw.length >= 150) break
+      }
+
+      const filtered = filterChatAndEmbeddingModels(raw)
+      if (filtered.llm.length > 0 || filtered.embedding.length > 0) {
+        setMeta('gemini_use_vertexai', useVertex ? '1' : '0')
+        resetCachedAi()
+        return {
+          ai,
+          useVertex,
+          llm: filtered.llm.length > 0 ? filtered.llm : [LLM_MODEL_DEFAULT, ...LLM_MODEL_FALLBACKS],
+          embedding:
+            filtered.embedding.length > 0
+              ? filtered.embedding
+              : [EMBEDDING_MODEL_DEFAULT, ...EMBEDDING_MODEL_FALLBACKS],
+          fromApi: true
+        }
+      }
+    } catch {
+      // thử chế độ endpoint còn lại
+    }
+  }
+
+  return {
+    ai: getAi(),
+    useVertex: preferred,
+    llm: [LLM_MODEL_DEFAULT, ...LLM_MODEL_FALLBACKS],
+    embedding: [EMBEDDING_MODEL_DEFAULT, ...EMBEDDING_MODEL_FALLBACKS],
+    fromApi: false
+  }
+}
 
 export function registerSettingsIpc(): void {
   handle('settings:get', z.undefined(), () => {
@@ -23,11 +88,21 @@ export function registerSettingsIpc(): void {
   })
 
   handle('settings:setKey', z.object({ apiKey: z.string().min(1) }), (req) => {
-    saveKey(req.apiKey, getProvider())
+    const provider = getProvider()
+    saveKey(req.apiKey.trim(), provider)
+    if (provider === 'gemini') {
+      deleteMeta('gemini_use_vertexai')
+    }
+    resetCachedAi()
   })
 
   handle('settings:clearKey', z.undefined(), () => {
-    clearKey(getProvider())
+    const provider = getProvider()
+    clearKey(provider)
+    if (provider === 'gemini') {
+      deleteMeta('gemini_use_vertexai')
+    }
+    resetCachedAi()
   })
 
   handle(
@@ -113,46 +188,118 @@ export function registerSettingsIpc(): void {
       }
     }
 
-    // Provider = Gemini
+    // Provider = Gemini: tự dò endpoint (AI Studio / Vertex Express) và danh sách model khả dụng
     try {
-      const ai = getAi()
-      const models = getModelNames()
-
-      // Test embedding
-      let embOk = false
-      try {
-        await ai.models.embedContent({
-          model: models.embedding,
-          contents: ['test'],
-          config: { outputDimensionality: EMBEDDING_DIM }
-        })
-        embOk = true
-      } catch (err) {
+      const rawKey = loadKey('gemini')?.trim()
+      if (!rawKey) {
         return {
           ok: false,
-          message: `Lỗi kết nối model embedding (${models.embedding}): ${err instanceof Error ? err.message : String(err)}`
+          message: 'Chưa thiết lập Gemini API key. Vui lòng nhập và bấm Lưu trước khi kiểm tra.'
         }
       }
 
-      // Test LLM generate
-      let llmOk = false
-      try {
-        const res = await ai.models.generateContent({
-          model: models.llm,
-          contents: 'Trả lời đúng một từ: OK'
-        })
-        if (res.text) llmOk = true
-      } catch (err) {
+      const models = getModelNames('gemini')
+      const discovered = await discoverGeminiModels(rawKey)
+      let activeAi = discovered.ai
+      let activeVertex = discovered.useVertex
+
+      const llmCandidates = Array.from(
+        new Set([
+          ...(!discovered.fromApi || discovered.llm.includes(models.llm) ? [models.llm] : []),
+          ...discovered.llm.slice(0, 4)
+        ])
+      )
+
+      // 1. Tự dò model LLM khả dụng đầu tiên
+      let workingLlm: string | null = null
+      let lastLlmErr: unknown = null
+      const endpointOrder = discovered.fromApi
+        ? [activeVertex]
+        : [activeVertex, !activeVertex]
+
+      for (const useVertex of endpointOrder) {
+        const client =
+          useVertex === discovered.useVertex
+            ? discovered.ai
+            : createGoogleGenAiClient(rawKey, useVertex)
+        for (const candidate of llmCandidates) {
+          try {
+            const res = await client.models.generateContent({
+              model: candidate,
+              contents: 'OK'
+            })
+            if (res.text) {
+              workingLlm = candidate
+              activeAi = client
+              activeVertex = useVertex
+              setMeta('gemini_use_vertexai', useVertex ? '1' : '0')
+              resetCachedAi()
+              break
+            }
+          } catch (err) {
+            lastLlmErr = err
+          }
+        }
+        if (workingLlm) break
+      }
+
+      if (!workingLlm) {
+        const errMsg = lastLlmErr instanceof Error ? lastLlmErr.message : String(lastLlmErr ?? '')
         return {
           ok: false,
-          message: `Lỗi kết nối model LLM (${models.llm}): ${err instanceof Error ? err.message : String(err)}`
+          message: `Không tìm thấy model LLM khả dụng (đã thử ${llmCandidates.join(', ')}): ${errMsg}`
         }
       }
 
-      if (embOk && llmOk) {
-        return { ok: true, message: 'Kết nối API Gemini thành công!' }
+      if (workingLlm !== models.llm) {
+        setMeta('llm_model:gemini', workingLlm)
       }
-      return { ok: false, message: 'Kiểm tra thất bại.' }
+
+      // 2. Tự dò model Embedding khả dụng (không phá chỉ mục local hiện có)
+      const embCandidates = Array.from(
+        new Set([
+          ...(!discovered.fromApi || discovered.embedding.includes(models.embedding)
+            ? [models.embedding]
+            : []),
+          ...discovered.embedding.slice(0, 3)
+        ])
+      )
+
+      let workingEmb: string | null = null
+      for (const candidate of embCandidates) {
+        try {
+          await activeAi.models.embedContent({
+            model: candidate,
+            contents: ['test'],
+            config: { outputDimensionality: EMBEDDING_DIM }
+          })
+          workingEmb = candidate
+          break
+        } catch {
+          // thử ứng viên embedding tiếp theo
+        }
+      }
+
+      if (workingEmb && workingEmb !== models.embedding) {
+        setMeta('embedding_model:gemini', workingEmb)
+      }
+
+      const modeLabel = activeVertex ? 'Vertex AI Express' : 'Google AI Studio'
+      const listNote = discovered.fromApi
+        ? `Dò được ${discovered.llm.length} LLM & ${discovered.embedding.length} Embedding khả dụng.`
+        : 'Dùng danh sách model mặc định.'
+
+      if (workingEmb) {
+        return {
+          ok: true,
+          message: `Kết nối ${modeLabel} thành công! ${listNote} Đã chọn: LLM = ${workingLlm}, Embedding = ${workingEmb}.`
+        }
+      }
+
+      return {
+        ok: true,
+        message: `Kết nối ${modeLabel} LLM (${workingLlm}) thành công! ${listNote} Lưu ý: Embedding chưa khả dụng trên key này — vẫn chat & tạo bài giảng trực quan bình thường.`
+      }
     } catch (err) {
       return {
         ok: false,
@@ -165,10 +312,13 @@ export function registerSettingsIpc(): void {
     'settings:setModels',
     z.object({ llmModel: z.string().min(1), embeddingModel: z.string().min(1) }),
     (req) => {
-      const current = getModelNames()
+      const provider = getProvider()
+      const current = getModelNames(provider)
       const db = getDb()
+      const nextLlm = req.llmModel.trim()
+      const nextEmb = req.embeddingModel.trim()
 
-      if (req.embeddingModel !== current.embedding) {
+      if (nextEmb !== current.embedding) {
         // Áp dụng quy tắc đổi model embedding (docs/02 mục 7)
         clearQueryVecCache()
         db.transaction(() => {
@@ -180,8 +330,8 @@ export function registerSettingsIpc(): void {
         })()
       }
 
-      setMeta('llm_model', req.llmModel)
-      setMeta('embedding_model', req.embeddingModel)
+      setMeta(`llm_model:${provider}`, nextLlm)
+      setMeta(`embedding_model:${provider}`, nextEmb)
     }
   )
 
@@ -377,27 +527,17 @@ export function registerSettingsIpc(): void {
       }
     }
 
-    try {
-      const ai = getAi()
-      const llm: string[] = []
-      const embedding: string[] = []
-
-      for await (const m of await ai.models.list()) {
-        const name = (m.name ?? '').replace('models/', '')
-        if (m.supportedActions?.includes('embedContent')) {
-          embedding.push(name)
-        }
-        if (m.supportedActions?.includes('generateContent') && name.startsWith('gemini')) {
-          llm.push(name)
-        }
-      }
-
-      return { llm, embedding }
-    } catch {
+    const key = loadKey('gemini')?.trim()
+    if (!key) {
       return {
-        llm: ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'],
-        embedding: ['gemini-embedding-2', 'gemini-embedding-2-preview', 'gemini-embedding-001']
+        llm: [LLM_MODEL_DEFAULT, ...LLM_MODEL_FALLBACKS],
+        embedding: [EMBEDDING_MODEL_DEFAULT, ...EMBEDDING_MODEL_FALLBACKS]
       }
+    }
+    const discovered = await discoverGeminiModels(key)
+    return {
+      llm: discovered.llm,
+      embedding: discovered.embedding
     }
   })
 }

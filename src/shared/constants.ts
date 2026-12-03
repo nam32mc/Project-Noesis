@@ -1,13 +1,15 @@
 export const APP_NAME = 'Noesis'
 
 // Tên model: KHÔNG hard-code nơi khác. Settings cho phép ghi đè.
-export const LLM_MODEL_DEFAULT = 'gemini-3.5-flash'
-export const LLM_MODEL_FALLBACKS = ['gemini-3.1-flash-lite', 'gemini-2.5-flash'] as const
-export const EMBEDDING_MODEL_DEFAULT = 'gemini-embedding-2'
-export const EMBEDDING_MODEL_FALLBACKS = [
-  'gemini-embedding-2-preview',
-  'gemini-embedding-001'
+export const LLM_MODEL_DEFAULT = 'gemini-3.5-flash-lite'
+export const LLM_MODEL_FALLBACKS = [
+  'gemini-3.8-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash'
 ] as const
+export const EMBEDDING_MODEL_DEFAULT = 'gemini-embedding-001'
+export const EMBEDDING_MODEL_FALLBACKS = ['gemini-embedding-2', 'text-embedding-004'] as const
 export const EMBEDDING_DIM = 768
 
 export const LOCAL_API_URL_DEFAULT = 'http://localhost:1234/v1'
@@ -29,7 +31,10 @@ export const SEARCH = {
   vecOverfetch: 100,
   rrfK: 60,
   fuseTopK: 12,
-  finalTopK: 5
+  finalTopK: 5,
+  vecMaxDistance: 0.55,
+  bm25Weight: 0.7,
+  vecWeight: 0.3
 } as const
 export const EMBED_BATCH = 16
 export const HISTORY_MESSAGES = 6

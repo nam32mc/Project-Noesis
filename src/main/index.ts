@@ -1,10 +1,18 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, protocol } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { createMainWindow } from './window'
 import { getDb, closeDb } from './db/connection'
 import { registerAllIpc } from './ipc'
+import { lessonCache } from './ipc/lesson'
 import { logger } from './logger'
 import { runEval, type EvalRunOpts } from './eval/run-eval'
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'noesis-lesson',
+    privileges: { standard: true, secure: true }
+  }
+])
 
 // Bắt mọi lỗi chưa xử lý ở Main: ghi log, KHÔNG thoát app (plan W9-T3 dòng 19)
 process.on('uncaughtException', (err) => {
@@ -16,6 +24,38 @@ process.on('unhandledRejection', (reason) => {
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.noesis.app')
+
+  protocol.handle('noesis-lesson', (request) => {
+    const url = new URL(request.url)
+    const rawId =
+      url.hostname && url.hostname !== 'lesson'
+        ? url.hostname
+        : url.pathname.replace(/^\/+/, '').replace(/\/+$/, '')
+    const id = decodeURIComponent(rawId)
+    const lesson = lessonCache.get(id)
+
+    if (!lesson) {
+      return new Response(
+        '<!doctype html><html lang="vi"><body style="margin:0;padding:24px;background:#1e1e1e;color:#cccccc;font-family:sans-serif"><h3>Bài giảng tạm không còn trong bộ nhớ đệm</h3><p>Bài giảng này đã hết hạn hoặc được tự động dọn dẹp. Hãy gửi lại câu hỏi trong khung chat để tạo bản mới.</p></body></html>',
+        {
+          status: 404,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline';"
+          }
+        }
+      )
+    }
+
+    return new Response(lesson.html, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy':
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;"
+      }
+    })
+  })
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -65,6 +105,7 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
+  lessonCache.clear()
   closeDb()
   logger.info('Application quitting, database closed.')
 })

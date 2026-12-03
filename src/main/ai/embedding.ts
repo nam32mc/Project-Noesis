@@ -23,12 +23,30 @@ interface OpenAiEmbeddingResponse {
   }
 }
 
+export function applyEmbedTaskPrefix(
+  texts: string[],
+  task: EmbedTask,
+  modelName: string
+): string[] {
+  if (/nomic[-_]embed/i.test(modelName)) {
+    const prefix = task === 'RETRIEVAL_QUERY' ? 'search_query: ' : 'search_document: '
+    return texts.map((t) => (/^(?:search_query|search_document):\s*/i.test(t) ? t : `${prefix}${t}`))
+  }
+  if (/(?:^|[/\-_])e5[-_]/i.test(modelName)) {
+    const prefix = task === 'RETRIEVAL_QUERY' ? 'query: ' : 'passage: '
+    return texts.map((t) => (/^(?:query|passage):\s*/i.test(t) ? t : `${prefix}${t}`))
+  }
+  return texts
+}
+
 async function embedOpenAiCompatible(
   provider: 'local' | 'openrouter',
   texts: string[],
+  task: EmbedTask,
   signal?: AbortSignal
 ): Promise<Float32Array[]> {
   const { embedding } = getModelNames()
+  const prepared = applyEmbedTaskPrefix(texts, task, embedding)
   const isOR = provider === 'openrouter'
   const baseUrl = isOR ? getOpenRouterUrl() : getLocalUrl()
   const providerName = isOR ? 'OpenRouter' : 'Local API'
@@ -44,7 +62,7 @@ async function embedOpenAiCompatible(
         headers,
         body: JSON.stringify({
           model: embedding,
-          input: texts,
+          input: prepared,
           ...(isOR ? { dimensions: EMBEDDING_DIM } : {})
         }),
         signal
@@ -67,22 +85,31 @@ async function embedOpenAiCompatible(
     throw new AppException('API_ERROR', res.error.message)
   }
 
-  if (!res.data || res.data.length !== texts.length) {
+  if (!res.data || res.data.length !== prepared.length) {
     throw new AppException(
       'API_ERROR',
-      `${providerName} embedding trả về ${res.data?.length ?? 0} vectors, yêu cầu ${texts.length}`
+      `${providerName} embedding trả về ${res.data?.length ?? 0} vectors, yêu cầu ${prepared.length}`
     )
   }
 
   // Sắp xếp theo index nếu có
   res.data.sort((a, b) => a.index - b.index)
 
-  // Chặn sớm model sai chiều — nếu không, vector ghi vào bảng vec0 FLOAT[768] sẽ lỗi
+  // Kiểm tra số chiều (local hỗ trợ cả 768 như nomic/e5 lẫn 1024 như bge-m3)
+  const firstDim = res.data[0]?.embedding.length ?? 0
   for (const item of res.data) {
-    if (item.embedding.length !== EMBEDDING_DIM) {
+    const dim = item.embedding.length
+    if (provider === 'local') {
+      if (dim < 64 || dim > 4096 || dim !== firstDim) {
+        throw new AppException(
+          'API_ERROR',
+          `Model embedding "${embedding}" trả về số chiều không hợp lệ (${dim}).`
+        )
+      }
+    } else if (dim !== EMBEDDING_DIM) {
       throw new AppException(
         'API_ERROR',
-        `Model embedding "${embedding}" trả về ${item.embedding.length} chiều, cần ${EMBEDDING_DIM} (gợi ý: text-embedding-nomic-embed-text-v1.5 hoặc openai/text-embedding-3-small). Đổi model trong Cài đặt rồi index lại.`
+        `Model embedding "${embedding}" trả về ${dim} chiều, cần ${EMBEDDING_DIM} (gợi ý: openai/text-embedding-3-small). Đổi model trong Cài đặt rồi index lại.`
       )
     }
   }
@@ -124,7 +151,7 @@ export async function embedTexts(
 
   const provider = getProvider()
   if (provider === 'local' || provider === 'openrouter') {
-    return await embedOpenAiCompatible(provider, texts, signal)
+    return await embedOpenAiCompatible(provider, texts, task, signal)
   }
 
   const out: Float32Array[] = []
@@ -172,7 +199,7 @@ export async function embedTexts(
 export async function embedQuery(q: string, signal?: AbortSignal): Promise<Float32Array> {
   const provider = getProvider()
   if (provider === 'local' || provider === 'openrouter') {
-    const results = await embedOpenAiCompatible(provider, [q], signal)
+    const results = await embedOpenAiCompatible(provider, [q], 'RETRIEVAL_QUERY', signal)
     return results[0]
   }
 

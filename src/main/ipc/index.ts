@@ -7,6 +7,7 @@ import { registerChatIpc } from './chat'
 import { registerSnapshotIpc } from './snapshot'
 import { registerQuizIpc } from './quiz'
 import { registerEvalIpc } from './eval'
+import { registerLessonIpc } from './lesson'
 
 export function registerAllIpc(): void {
   registerWindowIpc()
@@ -18,4 +19,5 @@ export function registerAllIpc(): void {
   registerSnapshotIpc()
   registerQuizIpc()
   registerEvalIpc()
+  registerLessonIpc()
 }

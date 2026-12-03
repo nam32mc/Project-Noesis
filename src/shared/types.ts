@@ -12,9 +12,17 @@ export type Locator =
 
 export type FileExt = 'pdf' | 'docx' | 'pptx'
 export type FileStatus = 'pending' | 'indexing' | 'indexed' | 'error' | 'needs_ocr'
-export type ChatMode = 'rag' | 'socratic' | 'snapshot'
+export type ChatMode = 'rag' | 'socratic' | 'visual' | 'snapshot'
+export type AnswerDepth = 'concise' | 'balanced' | 'detailed'
 export type RetrievalMode = 'bm25' | 'vector' | 'hybrid'
 export type ApiProvider = 'gemini' | 'local' | 'openrouter'
+
+export interface VisualLesson {
+  id: string
+  title: string
+  html: string
+  createdAt: number
+}
 
 export interface ModelOption {
   id: string

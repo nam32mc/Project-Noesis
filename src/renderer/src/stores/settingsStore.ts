@@ -32,7 +32,7 @@ interface SettingsState {
   loadAvailableModels: () => Promise<void>
 }
 
-export const useSettingsStore = create<SettingsState>((set) => ({
+export const useSettingsStore = create<SettingsState>((set, get) => ({
   hasKey: false,
   llmModel: LLM_MODEL_DEFAULT,
   embeddingModel: EMBEDDING_MODEL_DEFAULT,
@@ -104,6 +104,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     try {
       const res = await ipc('settings:testKey', undefined)
       set({ testResult: res, isTesting: false })
+      if (res.ok) {
+        await get().loadSettings()
+        await get().loadAvailableModels()
+      }
     } catch (err) {
       set({
         testResult: {

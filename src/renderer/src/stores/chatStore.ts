@@ -1,7 +1,13 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { ipc } from '../lib/ipc'
-import type { ChatSession, ChatMessage, SourceRef, ChatEvent } from '@shared/types'
+import type {
+  ChatSession,
+  ChatMessage,
+  SourceRef,
+  ChatEvent,
+  AnswerDepth
+} from '@shared/types'
 import { useWorkspaceStore } from './workspaceStore'
 import { makeThumb } from '../lib/crop'
 
@@ -13,13 +19,15 @@ interface ChatState {
   streamRequestId: string | null
   streamText: string
   streamSources: SourceRef[]
-  mode: 'rag' | 'socratic'
+  mode: 'rag' | 'socratic' | 'visual'
+  depth: AnswerDepth
 
   loadSessions: (workspaceId: string) => Promise<void>
   newSession: (workspaceId: string) => Promise<void>
   selectSession: (sessionId: string) => Promise<void>
   deleteSession: (sessionId: string) => Promise<void>
-  setMode: (mode: 'rag' | 'socratic') => void
+  setMode: (mode: 'rag' | 'socratic' | 'visual') => void
+  setDepth: (depth: AnswerDepth) => void
   send: (text: string, reveal?: boolean) => Promise<void>
   sendSnapshot: (
     dataUrl: string,
@@ -43,7 +51,8 @@ export const useChatStore = create<ChatState>()(
       streamRequestId: null,
       streamText: '',
       streamSources: [],
-      mode: 'rag',
+      mode: 'visual',
+      depth: 'detailed',
 
       loadSessions: async (workspaceId: string) => {
         try {
@@ -111,8 +120,10 @@ export const useChatStore = create<ChatState>()(
 
       setMode: (mode) => set({ mode }),
 
+      setDepth: (depth) => set({ depth }),
+
       send: async (text: string, reveal = false) => {
-        const { activeSessionId, mode } = get()
+        const { activeSessionId, mode, depth } = get()
         const workspace = useWorkspaceStore.getState().workspace
         if (!workspace) return
 
@@ -151,6 +162,7 @@ export const useChatStore = create<ChatState>()(
             sessionId: currentSessionId,
             text,
             mode,
+            depth,
             reveal
           })
           set({ streamRequestId: requestId })
@@ -312,7 +324,18 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: 'noesis-chat-mode',
-      partialize: (state) => ({ mode: state.mode })
+      version: 2,
+      migrate: (persisted: unknown) => {
+        const p = (persisted ?? {}) as Partial<{
+          mode: 'rag' | 'socratic' | 'visual'
+          depth: AnswerDepth
+        }>
+        return {
+          mode: p.mode ?? ('visual' as const),
+          depth: p.depth ?? ('detailed' as const)
+        }
+      },
+      partialize: (state) => ({ mode: state.mode, depth: state.depth })
     }
   )
 )

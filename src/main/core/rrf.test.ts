@@ -33,4 +33,19 @@ describe('rrf (Reciprocal Rank Fusion)', () => {
     expect(rrf([], 60, 5)).toEqual([])
     expect(rrf([[], []], 60, 5)).toEqual([])
   })
+
+  it('supports weighted RRF prioritizing BM25 over noisy vector list on conflict', () => {
+    // List 1 (BM25): [10, 20], List 2 (Vector): [30, 40]
+    // With weights [0.7, 0.3], BM25 items outrank Vector items at identical ranks
+    const result = rrf(
+      [
+        [10, 20],
+        [30, 40]
+      ],
+      60,
+      4,
+      [0.7, 0.3]
+    )
+    expect(result).toEqual([10, 20, 30, 40])
+  })
 })

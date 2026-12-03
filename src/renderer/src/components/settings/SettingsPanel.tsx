@@ -44,6 +44,8 @@ export const SettingsPanel: React.FC = () => {
 
   const handleProviderChange = async (newProvider: ApiProvider): Promise<void> => {
     setInputKey('')
+    setSelectedLlm(null)
+    setSelectedEmb(null)
     await saveProvider(newProvider, currentLocalUrl)
     await loadAvailableModels()
   }
@@ -67,6 +69,12 @@ export const SettingsPanel: React.FC = () => {
     setSelectedEmb(null)
     setModelSaved(true)
     setTimeout(() => setModelSaved(false), 2000)
+  }
+
+  const handleTestGemini = async (): Promise<void> => {
+    setSelectedLlm(null)
+    setSelectedEmb(null)
+    await testConnection()
   }
 
   // Danh sách nhà cung cấp & thống kê cho OpenRouter
@@ -283,7 +291,7 @@ export const SettingsPanel: React.FC = () => {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '12px' }}>
             <button
-              onClick={testConnection}
+              onClick={() => void handleTestGemini()}
               disabled={!hasKey || isTesting}
               style={{
                 padding: '6px 14px',
@@ -299,7 +307,7 @@ export const SettingsPanel: React.FC = () => {
               }}
             >
               {isTesting && <Loader2 size={14} className="spin" />}
-              Kiểm tra kết nối Gemini
+              Kiểm tra &amp; Tự dò model
             </button>
 
             {testResult && (
@@ -703,6 +711,34 @@ export const SettingsPanel: React.FC = () => {
             Model Hội thoại (LLM):
           </label>
 
+          {provider === 'gemini' && availableModels.llm.length > 0 && (
+            <div style={{ marginBottom: '6px' }}>
+              <select
+                value={availableModels.llm.includes(currentLlm) ? currentLlm : ''}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedLlm(e.target.value)
+                }}
+                style={{
+                  width: '100%',
+                  padding: '6px 10px',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-strong)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius)',
+                  fontSize: '12px',
+                  cursor: 'pointer'
+                }}
+              >
+                <option value="">-- Chọn nhanh model Gemini --</option>
+                {availableModels.llm.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {provider === 'openrouter' && filteredModels.length > 0 && (
             <div style={{ marginBottom: '6px' }}>
               <select
@@ -771,6 +807,34 @@ export const SettingsPanel: React.FC = () => {
           >
             Model Vector Embedding:
           </label>
+
+          {provider === 'gemini' && availableModels.embedding.length > 0 && (
+            <div style={{ marginBottom: '6px' }}>
+              <select
+                value={availableModels.embedding.includes(currentEmb) ? currentEmb : ''}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedEmb(e.target.value)
+                }}
+                style={{
+                  width: '100%',
+                  padding: '6px 10px',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-strong)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius)',
+                  fontSize: '12px',
+                  cursor: 'pointer'
+                }}
+              >
+                <option value="">-- Chọn nhanh model Embedding Gemini --</option>
+                {availableModels.embedding.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {provider === 'openrouter' && (availableModels.embeddingOptions?.length ?? 0) > 0 && (
             <div style={{ marginBottom: '6px' }}>

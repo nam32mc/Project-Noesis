@@ -1,9 +1,11 @@
 import React from 'react'
-import { FileText, FileType, Presentation, X } from 'lucide-react'
+import { FileText, FileType, Presentation, Sparkles, X } from 'lucide-react'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 
 function getTabIcon(ext?: string): React.ReactElement {
   switch (ext) {
+    case 'lesson':
+      return <Sparkles size={14} style={{ color: '#f59e0b', flexShrink: 0 }} />
     case 'pdf':
       return <FileText size={14} style={{ color: '#ea5252', flexShrink: 0 }} />
     case 'docx':
@@ -17,6 +19,7 @@ function getTabIcon(ext?: string): React.ReactElement {
 
 export const TabBar: React.FC = () => {
   const openTabs = useWorkspaceStore((s) => s.openTabs)
+  const lessonTitles = useWorkspaceStore((s) => s.lessonTitles)
   const activeFileId = useWorkspaceStore((s) => s.activeFileId)
   const files = useWorkspaceStore((s) => s.files)
   const setActive = useWorkspaceStore((s) => s.setActive)
@@ -39,9 +42,18 @@ export const TabBar: React.FC = () => {
       }}
     >
       {openTabs.map((tab) => {
-        const file = files.find((f) => f.id === tab.fileId)
+        const isLesson = tab.fileId.startsWith('lesson:')
+        const file = isLesson ? undefined : files.find((f) => f.id === tab.fileId)
         const isActive = activeFileId === tab.fileId
-        const fileName = file ? file.name : tab.fileId
+        const fileName = isLesson
+          ? lessonTitles[tab.fileId] || 'Bài giảng trực quan'
+          : file
+            ? file.name
+            : tab.fileId
+        const iconExt = isLesson ? 'lesson' : file?.ext
+        const tabTitle = isLesson
+          ? `${fileName} (Bài giảng trực quan — Cache tạm)`
+          : file?.relPath || fileName
 
         return (
           <div
@@ -60,7 +72,7 @@ export const TabBar: React.FC = () => {
                 setActive(tab.fileId)
               }
             }}
-            title={file?.relPath || fileName}
+            title={tabTitle}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -85,7 +97,7 @@ export const TabBar: React.FC = () => {
               if (!isActive) e.currentTarget.style.background = 'transparent'
             }}
           >
-            {getTabIcon(file?.ext)}
+            {getTabIcon(iconExt)}
 
             <span
               style={{

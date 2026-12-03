@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react'
-import { Bot, Copy, Check, Eye, GraduationCap } from 'lucide-react'
+import { Bot, Copy, Check, Eye, GraduationCap, Sparkles } from 'lucide-react'
 import type { ChatMessage as ChatMessageType, SourceRef } from '@shared/types'
 import { MarkdownView } from './MarkdownView'
 import { useChatStore } from '../../stores/chatStore'
@@ -10,7 +10,7 @@ interface ChatMessageProps {
   isLast?: boolean
 }
 
-export const ChatMessage: React.FC<ChatMessageProps> = ({ message, isLast }) => {
+const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
   const [copied, setCopied] = useState(false)
   const [viewingImage, setViewingImage] = useState(false)
   const isStreaming = useChatStore((s) => s.isStreaming)
@@ -192,6 +192,27 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, isLast }) => 
             </div>
           )}
 
+          {message.mode === 'visual' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '8px' }}>
+              <span
+                style={{
+                  fontSize: '10px',
+                  padding: '1px 6px',
+                  borderRadius: '10px',
+                  background: 'rgba(245, 158, 11, 0.16)',
+                  color: '#f59e0b',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px'
+                }}
+              >
+                <Sparkles size={11} />
+                Trực quan
+              </span>
+            </div>
+          )}
+
           <MarkdownView content={message.content} sources={message.sources} />
 
           {/* Trích dẫn tài liệu (Sources) */}
@@ -320,3 +341,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, isLast }) => 
     </div>
   )
 }
+
+export const ChatMessage = React.memo(ChatMessageInner)
+ChatMessage.displayName = 'ChatMessage'

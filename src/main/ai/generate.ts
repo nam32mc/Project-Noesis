@@ -8,6 +8,7 @@ import {
   getOpenRouterKey
 } from './client'
 import { withRetry } from '../core/retry'
+import { createThinkStreamFilter, stripThinking } from '../core/think-filter'
 import { AppException } from './errors'
 
 interface OpenAiPartText {
@@ -29,8 +30,22 @@ interface OpenAiMessage {
   content: OpenAiContent
 }
 
-function convertContentsToOpenAi(system: string, contents: Content[]): OpenAiMessage[] {
-  const messages: OpenAiMessage[] = [{ role: 'system', content: system }]
+function shouldAppendNoThink(
+  provider: 'local' | 'openrouter',
+  modelName: string,
+  disableThinking?: boolean
+): boolean {
+  return provider === 'local' && disableThinking !== false && /qwen3/i.test(modelName)
+}
+
+function convertContentsToOpenAi(
+  system: string,
+  contents: Content[],
+  appendNoThink = false
+): OpenAiMessage[] {
+  const sysText =
+    appendNoThink && !system.trimEnd().endsWith('/no_think') ? `${system}\n/no_think` : system
+  const messages: OpenAiMessage[] = [{ role: 'system', content: sysText }]
 
   for (const c of contents) {
     const role = c.role === 'model' ? 'assistant' : 'user'
@@ -87,13 +102,23 @@ function getOpenAiConfig(provider: 'local' | 'openrouter'): {
 
 async function streamOpenAiText(
   provider: 'local' | 'openrouter',
-  opts: { system: string; contents: Content[]; temperature?: number },
+  opts: {
+    system: string
+    contents: Content[]
+    temperature?: number
+    disableThinking?: boolean
+    maxTokens?: number
+  },
   onToken: (t: string) => void,
   signal: AbortSignal
 ): Promise<string> {
   const { baseUrl, headers, providerName } = getOpenAiConfig(provider)
   const { llm } = getModelNames()
-  const messages = convertContentsToOpenAi(opts.system, opts.contents)
+  const messages = convertContentsToOpenAi(
+    opts.system,
+    opts.contents,
+    shouldAppendNoThink(provider, llm, opts.disableThinking)
+  )
 
   const res = await withRetry(
     async () => {
@@ -104,6 +129,10 @@ async function streamOpenAiText(
           model: llm,
           messages,
           temperature: opts.temperature ?? 0.2,
+          ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
+          ...(provider === 'local' && opts.disableThinking !== false
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : {}),
           stream: true
         }),
         signal
@@ -128,6 +157,7 @@ async function streamOpenAiText(
   }
 
   const decoder = new TextDecoder()
+  const thinkFilter = createThinkStreamFilter()
   let fullText = ''
   let buffer = ''
 
@@ -154,17 +184,27 @@ async function streamOpenAiText(
             if (data.error?.message) {
               throw new AppException('API_ERROR', `${providerName}: ${data.error.message}`)
             }
-            const delta = data.choices?.[0]?.delta
-            const token = delta?.content || delta?.reasoning_content || delta?.reasoning
-            if (token) {
-              fullText += token
-              onToken(token)
+            const rawToken = data.choices?.[0]?.delta?.content
+            if (rawToken) {
+              const visible = thinkFilter.push(rawToken)
+              if (visible) {
+                fullText += visible
+                onToken(visible)
+              }
             }
           } catch (e) {
             if (e instanceof AppException) throw e
             // bỏ qua dòng json không hợp lệ
           }
         }
+      }
+    }
+
+    if (!signal.aborted) {
+      const tail = thinkFilter.flush()
+      if (tail) {
+        fullText += tail
+        onToken(tail)
       }
     }
   } finally {
@@ -178,17 +218,27 @@ async function streamOpenAiText(
     )
   }
 
-  return fullText
+  return stripThinking(fullText)
 }
 
 async function generateOnceOpenAi(
   provider: 'local' | 'openrouter',
-  opts: { system: string; contents: Content[]; json?: boolean; temperature?: number },
+  opts: {
+    system: string
+    contents: Content[]
+    json?: boolean
+    temperature?: number
+    disableThinking?: boolean
+  },
   signal?: AbortSignal
 ): Promise<string> {
   const { baseUrl, headers, providerName } = getOpenAiConfig(provider)
   const { llm } = getModelNames()
-  const messages = convertContentsToOpenAi(opts.system, opts.contents)
+  const messages = convertContentsToOpenAi(
+    opts.system,
+    opts.contents,
+    shouldAppendNoThink(provider, llm, opts.disableThinking)
+  )
 
   const res = await withRetry(
     async () => {
@@ -199,6 +249,9 @@ async function generateOnceOpenAi(
           model: llm,
           messages,
           temperature: opts.temperature ?? 0,
+          ...(provider === 'local' && opts.disableThinking !== false
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : {}),
           stream: false
         }),
         signal
@@ -220,14 +273,117 @@ async function generateOnceOpenAi(
   )
 
   // Lọc sạch reasoning tags <think> trước khi trả về nơi cần JSON hoặc text
-  return (res.choices?.[0]?.message?.content || '')
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<\/?think>/gi, '')
-    .trim()
+  return stripThinking(res.choices?.[0]?.message?.content || '')
+}
+
+const INCOMPLETE_STREAM_RE =
+  /Incomplete JSON segment|unexpected end of JSON|premature close|terminated/i
+
+function isIncompleteStreamError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err)
+  return INCOMPLETE_STREAM_RE.test(msg)
+}
+
+function isLikelyTruncatedResponse(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed.length < 20) return true
+  const fenceCount = (text.match(/```/g) ?? []).length
+  if (fenceCount % 2 !== 0) return true
+  if (/```(?:html|htm|noesis-html)\b/i.test(text) && !/<\/html>/i.test(text)) {
+    return true
+  }
+  return false
+}
+
+async function streamGeminiText(
+  opts: {
+    system: string
+    contents: Content[]
+    temperature?: number
+    maxTokens?: number
+  },
+  onToken: (t: string) => void,
+  signal: AbortSignal
+): Promise<string> {
+  let emitted = false
+  let lastFull = ''
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let full = ''
+    let emittedInAttempt = false
+    try {
+      const stream = await withRetry(
+        () =>
+          getAi().models.generateContentStream({
+            model: getModelNames().llm,
+            contents: opts.contents,
+            config: {
+              systemInstruction: opts.system,
+              temperature: opts.temperature ?? 0.2,
+              ...(opts.maxTokens ? { maxOutputTokens: opts.maxTokens } : {}),
+              abortSignal: signal
+            }
+          }),
+        undefined,
+        signal
+      )
+
+      for await (const chunk of stream) {
+        if (signal.aborted) break
+        const t = chunk.text
+        if (t) {
+          full += t
+          emitted = true
+          emittedInAttempt = true
+          onToken(t)
+        }
+      }
+      return full
+    } catch (err) {
+      if (signal.aborted) return full || lastFull
+      if (!isIncompleteStreamError(err)) throw err
+      if (full.trim().length > 0 && !isLikelyTruncatedResponse(full)) {
+        return full
+      }
+      if (full.length > lastFull.length) lastFull = full
+      if (!emittedInAttempt && attempt === 0) {
+        continue
+      }
+      break
+    }
+  }
+
+  const res = await withRetry(
+    () =>
+      getAi().models.generateContent({
+        model: getModelNames().llm,
+        contents: opts.contents,
+        config: {
+          systemInstruction: opts.system,
+          temperature: opts.temperature ?? 0.2,
+          ...(opts.maxTokens ? { maxOutputTokens: opts.maxTokens } : {}),
+          abortSignal: signal
+        }
+      }),
+    undefined,
+    signal
+  )
+
+  const fallbackText = res.text ?? ''
+  if (!emitted && fallbackText) {
+    onToken(fallbackText)
+  }
+  return fallbackText || lastFull
 }
 
 export async function streamText(
-  opts: { system: string; contents: Content[]; temperature?: number },
+  opts: {
+    system: string
+    contents: Content[]
+    temperature?: number
+    disableThinking?: boolean
+    maxTokens?: number
+  },
   onToken: (t: string) => void,
   signal: AbortSignal
 ): Promise<string> {
@@ -236,35 +392,18 @@ export async function streamText(
     return await streamOpenAiText(provider, opts, onToken, signal)
   }
 
-  const stream = await withRetry(
-    () =>
-      getAi().models.generateContentStream({
-        model: getModelNames().llm,
-        contents: opts.contents,
-        config: {
-          systemInstruction: opts.system,
-          temperature: opts.temperature ?? 0.2,
-          abortSignal: signal
-        }
-      }),
-    undefined,
-    signal
-  )
-
-  let full = ''
-  for await (const chunk of stream) {
-    if (signal.aborted) break
-    const t = chunk.text
-    if (t) {
-      full += t
-      onToken(t)
-    }
-  }
-  return full
+  return await streamGeminiText(opts, onToken, signal)
 }
 
 export async function generateOnce(
-  opts: { system: string; contents: Content[]; json?: boolean; temperature?: number },
+  opts: {
+    system: string
+    contents: Content[]
+    json?: boolean
+    temperature?: number
+    disableThinking?: boolean
+    maxTokens?: number
+  },
   signal?: AbortSignal
 ): Promise<string> {
   const provider = getProvider()
@@ -280,6 +419,7 @@ export async function generateOnce(
         config: {
           systemInstruction: opts.system,
           temperature: opts.temperature ?? 0,
+          ...(opts.maxTokens ? { maxOutputTokens: opts.maxTokens } : {}),
           ...(opts.json ? { responseMimeType: 'application/json' } : {}),
           ...(signal ? { abortSignal: signal } : {})
         }

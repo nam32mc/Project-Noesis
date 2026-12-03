@@ -66,7 +66,8 @@ export function registerChatIpc(): void {
     z.object({
       sessionId: z.string().min(1),
       text: z.string().min(1),
-      mode: z.enum(['rag', 'socratic']),
+      mode: z.enum(['rag', 'socratic', 'visual']),
+      depth: z.enum(['concise', 'balanced', 'detailed']).optional(),
       reveal: z.boolean().optional()
     }),
     async (req) => {
@@ -101,6 +102,7 @@ export function registerChatIpc(): void {
           workspaceId: session.workspaceId,
           text: req.text,
           mode: req.mode,
+          depth: req.depth ?? 'detailed',
           reveal: !!req.reveal,
           history
         },

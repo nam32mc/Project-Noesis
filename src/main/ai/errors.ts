@@ -14,6 +14,8 @@ export class AppException extends Error {
 // Lỗi mạng/mất kết nối (cả fetch của Node và lỗi DNS/socket)
 const NETWORK_RE =
   /fetch failed|Failed to fetch|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up/i
+// Lỗi luồng SSE bị ngắt giữa chừng (vd: Incomplete JSON segment at the end của @google/genai)
+const STREAM_ERR_RE = /Incomplete JSON segment|premature close|unexpected end of JSON/i
 // Model local không hỗ trợ ảnh (Snapshot với model text-only)
 const NO_IMAGE_RE =
   /(?:not|không) support (?:\w+\s+)*(?:image|multimodal)|(?:image|multimodal|vision) input[s]?\s*(?:is|are)?\s*not supported|does not (?:support|accept) (?:image|multimodal)|yêu cầu model hỗ trợ ảnh/i
@@ -102,6 +104,12 @@ export function toAppError(e: unknown, provider: ApiProvider = 'gemini'): AppErr
   }
   if (status !== undefined && status >= 400) {
     return { code: 'API_ERROR', message: msg }
+  }
+  if (STREAM_ERR_RE.test(msg)) {
+    return {
+      code: 'API_ERROR',
+      message: 'Luồng phản hồi từ AI bị ngắt giữa chừng. Hãy thử gửi lại câu hỏi.'
+    }
   }
   return { code: 'INTERNAL', message: msg }
 }

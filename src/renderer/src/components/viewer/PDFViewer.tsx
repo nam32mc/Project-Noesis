@@ -47,6 +47,15 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
   const [snipMode, setSnipMode] = useState<boolean>(false)
   const [capture, setCapture] = useState<string | null>(null)
   const hasLoadedRef = useRef<boolean>(false)
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (jumpTimerRef.current !== null) {
+        clearTimeout(jumpTimerRef.current)
+      }
+    }
+  }, [])
 
   // Lắng nghe phím tắt 'S' để bật/tắt cắt ảnh và 'Esc' để thoát
   useEffect(() => {
@@ -140,7 +149,11 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
     if (first) {
       scrollToPage(first.page)
 
-      const timer = setTimeout(() => {
+      if (jumpTimerRef.current !== null) {
+        clearTimeout(jumpTimerRef.current)
+      }
+      jumpTimerRef.current = setTimeout(() => {
+        jumpTimerRef.current = null
         const pageEl = scrollRef.current?.querySelector(
           `[data-page="${first.page}"]`
         ) as HTMLElement | null
@@ -157,13 +170,9 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
           pages
         })
       }, 70)
-
-      clearJump()
-      return () => clearTimeout(timer)
     }
 
     clearJump()
-    return undefined
   }, [pendingJump, doc, sizes, active, fileId, scrollToPage, clearJump])
 
   const handleZoom = (delta: number): void => {

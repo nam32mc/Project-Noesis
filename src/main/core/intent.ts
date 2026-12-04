@@ -146,3 +146,22 @@ export function classifyQuickIntent(
 
   return CHITCHAT_EXACT.has(cleaned) ? 'chitchat' : 'full'
 }
+
+const EXPLICIT_VISUAL_RE =
+  /\b(ve|do thi|mo phong|bieu do|so do|truc quan|minh hoa|hinh ve|canvas|tuong tac|plot|graph|diagram|chart|visual|sua hinh|sua mo phong|cap nhat mo phong|them nhan|them vector)\b/
+
+const TEXT_OVERVIEW_RE =
+  /\b(liet ke|tom tat|tong hop|danh sach|muc luc|cac dinh ly|cac khai niem|dinh nghia la gi|so sanh bang chu|viet bao cao|dich sang|sua chinh ta|ke ten|neu ten)\b/
+
+/**
+ * Bộ định tuyến Suitability (0 ms): trong chế độ Trực quan, tránh ép vẽ <canvas> + slider
+ * vô nghĩa cho các câu hỏi thuần liệt kê/tóm tắt văn bản (như "Liệt kê các định lý quan trọng"),
+ * trừ khi người dùng chủ động yêu cầu vẽ/mô phỏng/sơ đồ.
+ */
+export function shouldGenerateVisual(text: string): boolean {
+  const norm = normalizeVietnamese(text)
+  if (!norm) return false
+  if (EXPLICIT_VISUAL_RE.test(norm)) return true
+  if (TEXT_OVERVIEW_RE.test(norm)) return false
+  return true
+}

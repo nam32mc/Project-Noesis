@@ -144,7 +144,7 @@ const MarkdownViewInner: React.FC<MarkdownViewProps> = ({ content, sources }) =>
                     {children}
                   </span>
                   <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Bài giảng tương tác HTML (lưu tạm) — Nhấn để mở ở khung giữa
+                    Bài giảng tương tác — Nhấn để mở ở khung giữa
                   </span>
                 </span>
               </span>

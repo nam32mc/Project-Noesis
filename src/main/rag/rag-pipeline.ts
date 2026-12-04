@@ -1,24 +1,35 @@
 import { randomUUID } from 'crypto'
 import { basename } from 'path'
 import type { Content } from '@google/genai'
-import type { ChatEvent, ChatMessage, AnswerDepth } from '@shared/types'
-import { extractVisualLesson, stripInjectedLessonScripts } from '@shared/visual-lesson'
+import type { ChatEvent, ChatMessage, AnswerDepth, ActiveViewerContext } from '@shared/types'
+import { extractVisualLesson, buildPreviousLessonSnippet } from '@shared/visual-lesson'
+import { extractVisualSpec, VisualSpecSchema } from '@shared/visual-spec'
 import { getDb } from '../db/connection'
-import { countByWorkspace, getSampleChunksByFile, type ChunkRow } from '../db/chunk-repo'
+import {
+  countByWorkspace,
+  getChunksByPageRange,
+  getSampleChunksByFile,
+  type ChunkRow
+} from '../db/chunk-repo'
 import { listFilesByWorkspace } from '../db/file-repo'
 import { addMessage } from '../db/chat-repo'
 import { retrieveRows } from '../retrieval/retrieve-rows'
 import { isRerankEnabled } from '../ai/rerank'
 import { condenseQuestion } from '../ai/condense'
-import { streamText } from '../ai/generate'
+import { streamText, streamTextWithTools, type ToolDefinition } from '../ai/generate'
 import { getProvider } from '../ai/client'
 import { buildChitchatSystem, buildSystemPrompt } from '../ai/prompts'
 import { buildContextBlock, buildUserMessage, toSourceRef } from './context-builder'
 import { normalizeCitations } from '../core/citations'
-import { classifyQuickIntent, normalizeVietnamese } from '../core/intent'
+import {
+  classifyQuickIntent,
+  normalizeVietnamese,
+  shouldGenerateVisual
+} from '../core/intent'
+import { validateVisualSpecMath } from '../core/validate-visual-spec'
 import { stripThinking } from '../core/think-filter'
 import { renderLessonMathInHtml } from '../core/render-lesson-math'
-import { lessonCache } from '../ipc/lesson'
+import { loadLesson, persistLesson } from '../ipc/lesson'
 import { logger } from '../logger'
 
 export interface RagRequest {
@@ -29,7 +40,51 @@ export interface RagRequest {
   mode: 'rag' | 'socratic' | 'visual'
   depth?: AnswerDepth
   reveal: boolean
+  activeContext?: ActiveViewerContext
   history: ChatMessage[]
+}
+
+const DEICTIC_SCREEN_RE =
+  /\b(trang nay|doan nay|slide nay|bai nay|phan nay|vi du nay|dinh ly nay|cong thuc nay|tren man hinh|dang mo|hien tai)\b/
+const NEEDS_FULL_DERIVATION_RE =
+  /\b(chung minh|giai bai|bai tap|vi du|tung buoc|chi tiet|day du)\b/
+
+function buildHarnessTools(hasIndex: boolean, isVisual: boolean): ToolDefinition[] {
+  const tools: ToolDefinition[] = []
+  if (hasIndex) {
+    tools.push({
+      name: 'read_page_range',
+      description:
+        'Đọc trọn vẹn nội dung các trang liên tiếp (tối đa 3 trang) của một tệp trong workspace khi các đoạn trích sẵn bị cắt ngang chứng minh hoặc bài tập.',
+      parameters: {
+        type: 'object',
+        properties: {
+          fileName: { type: 'string', description: 'Tên tệp tài liệu trong workspace' },
+          fromPage: { type: 'integer', description: 'Trang bắt đầu (từ 1)' },
+          toPage: { type: 'integer', description: 'Trang kết thúc (tối đa fromPage + 2)' }
+        },
+        required: ['fileName', 'fromPage', 'toPage']
+      }
+    })
+  }
+  if (isVisual) {
+    tools.push({
+      name: 'render_visual',
+      description:
+        'Tạo bài giảng tương tác theo 1 trong 4 dạng chuẩn của Component Catalog (algo_stepper, calculus_2d, linalg_2d, concept_graph). Có thể gọi đồng thời cùng phần giảng chữ trong cùng 1 lượt.',
+      parameters: {
+        type: 'object',
+        properties: {
+          spec: {
+            type: 'object',
+            description: 'Đối tượng JSON VisualSpec hợp lệ với trường kind'
+          }
+        },
+        required: ['spec']
+      }
+    })
+  }
+  return tools
 }
 
 // Chat kiểu IDE-assistant (từ 25/10): luôn trả lời được kể cả chưa index / câu hỏi ngoài
@@ -116,7 +171,12 @@ export async function runRag(
   }
 
   const hasIndex = countByWorkspace(db, req.workspaceId) > 0
-  const isVisual = req.mode === 'visual'
+  const isVisual = req.mode === 'visual' && shouldGenerateVisual(req.text)
+  const effectiveMode: 'rag' | 'socratic' | 'visual' = isVisual
+    ? 'visual'
+    : req.mode === 'visual'
+      ? 'rag'
+      : req.mode
   const depth: AnswerDepth = req.depth ?? 'detailed'
   const wantK = isLocal ? (isVisual ? 3 : 4) : isVisual ? 6 : 7
 
@@ -193,6 +253,47 @@ export async function runRag(
     }
   }
 
+  // 1) Active Context Auto-Load (0 API call): nếu người dùng hỏi về "trang này / đoạn này",
+  // tự động nạp nội dung trang đang mở + trang kế tiếp lên đầu ngữ cảnh.
+  const activeCtx = req.activeContext
+  let activeContextNotice = ''
+  if (activeCtx?.fileName) {
+    activeContextNotice = `[NGỮ CẢNH ĐANG MỞ TRÊN MÀN HÌNH]: Người dùng đang mở tệp "${activeCtx.fileName}"${activeCtx.page ? ` tại trang/slide ${activeCtx.page}` : ''}.\n\n`
+    if (
+      activeCtx.fileId &&
+      activeCtx.page &&
+      DEICTIC_SCREEN_RE.test(qNorm) &&
+      mentionedFiles.length === 0
+    ) {
+      const pageChunks = getChunksByPageRange(db, activeCtx.fileId, activeCtx.page, activeCtx.page + 1, 4)
+      if (pageChunks.length > 0) {
+        const seen = new Set(pageChunks.map((c) => c.id))
+        effectiveRows = [...pageChunks, ...effectiveRows.filter((r) => !seen.has(r.id))].slice(
+          0,
+          wantK
+        )
+      }
+    }
+  } else if (activeCtx?.lessonId) {
+    activeContextNotice = `[NGỮ CẢNH ĐANG MỞ TRÊN MÀN HÌNH]: Người dùng đang xem bài giảng tương tác "${activeCtx.lessonTitle || activeCtx.lessonId}".\n\n`
+  }
+
+  // 2) Adjacent-Page Expansion (0 API call): với câu hỏi chứng minh / giải bài tập / ví dụ,
+  // tự mở rộng thêm trang p+1 của nguồn top-1 để không bị cắt ngang giữa bài giải.
+  if (effectiveRows.length > 0 && NEEDS_FULL_DERIVATION_RE.test(qNorm)) {
+    const top = effectiveRows[0]
+    const nextPageChunks = getChunksByPageRange(db, top.fileId, top.pageEnd + 1, top.pageEnd + 1, 2)
+    if (nextPageChunks.length > 0) {
+      const seen = new Set(effectiveRows.map((r) => r.id))
+      for (const c of nextPageChunks) {
+        if (!seen.has(c.id) && effectiveRows.length < wantK + 2) {
+          effectiveRows.push(c)
+          seen.add(c.id)
+        }
+      }
+    }
+  }
+
   const sources = effectiveRows.map((r, i) => toSourceRef(r, `C${i + 1}`))
   if (sources.length > 0) {
     emit({ requestId: req.requestId, type: 'sources', sources })
@@ -214,24 +315,25 @@ export async function runRag(
         )
       : req.text
 
-  // Khi đang ở chế độ Trực quan, đính kèm bản mô phỏng gần nhất (nếu còn trong cache) để
-  // câu hỏi nối tiếp biết bài trước đã vẽ gì và có thể giải thích/nâng cấp chính xác.
+  // Khi đang ở chế độ Trực quan, ưu tiên bài giảng đang mở (activeContext.lessonId) hoặc
+  // bài mô phỏng gần nhất trong phiên để câu hỏi nối tiếp biết bài trước đã vẽ gì.
   let previousLessonNotice = ''
   let hasPreviousLesson = false
-  if (isVisual && req.history.length > 0) {
+  if (isVisual) {
+    const candidateIds: string[] = []
+    if (activeCtx?.lessonId) candidateIds.push(activeCtx.lessonId)
     for (let i = req.history.length - 1; i >= 0; i--) {
       const m = req.history[i]
       if (m.role !== 'assistant') continue
       const match = /\(lesson:([a-zA-Z0-9-]+)\)/.exec(m.content)
-      if (!match) continue
-      const prevLesson = lessonCache.get(match[1])
+      if (match && !candidateIds.includes(match[1])) candidateIds.push(match[1])
+    }
+    for (const lid of candidateIds) {
+      const prevLesson = loadLesson(lid)
       if (prevLesson) {
-        const cleanHtml = stripInjectedLessonScripts(prevLesson.html).trim()
-        const maxSnippet = isLocal ? 1800 : 4500
-        const snippet =
-          cleanHtml.length > maxSnippet
-            ? `${cleanHtml.slice(0, maxSnippet)}\n<!-- ...rút gọn phần cuối... -->`
-            : cleanHtml
+        const snippet = prevLesson.spec
+          ? JSON.stringify(prevLesson.spec, null, 2)
+          : buildPreviousLessonSnippet(prevLesson.html, isLocal ? 2000 : 4800)
         previousLessonNotice =
           `=== MÔ PHỎNG TRƯỚC ĐÓ TRONG PHIÊN NÀY (Tiêu đề: ${prevLesson.title}) ===\n` +
           `${snippet}\n=== HẾT MÔ PHỎNG TRƯỚC ĐÓ ===\n\n`
@@ -241,7 +343,7 @@ export async function runRag(
     }
   }
 
-  const userText = `${mentionedFileNotice}${previousLessonNotice}${baseUserText}`
+  const userText = `${activeContextNotice}${mentionedFileNotice}${previousLessonNotice}${baseUserText}`
 
   const historyLimit = isLocal ? (isVisual ? 2 : 4) : 6
   const historyCharCap = isLocal ? (isVisual ? 350 : 700) : 1500
@@ -262,20 +364,22 @@ export async function runRag(
   ]
 
   const system = buildSystemPrompt({
-    mode: req.mode,
+    mode: effectiveMode,
     depth,
     isLocal,
     reveal: req.reveal,
     hasPreviousLesson
   })
 
+  const harnessTools = buildHarnessTools(hasIndex, isVisual)
   let firstTokenMs: number | null = null
-  const full = await streamText(
+  const turn1 = await streamTextWithTools(
     {
       system,
       contents,
       temperature: depth === 'detailed' || isVisual ? 0.3 : 0.2,
-      maxTokens: !isLocal ? (isVisual || depth === 'detailed' ? 8192 : 4096) : undefined
+      maxTokens: !isLocal ? (isVisual || depth === 'detailed' ? 8192 : 4096) : undefined,
+      tools: harnessTools
     },
     (t) => {
       if (firstTokenMs === null) firstTokenMs = Date.now() - t0
@@ -284,15 +388,143 @@ export async function runRag(
     signal
   )
 
+  let full = turn1.text
+  const allToolCalls = [...turn1.toolCalls]
+  let toolStepsUsed = 0
+
+  // Bounded Tool Loop (tối đa 1 bước read_page_range — không bao giờ lặp vô tận hay đốt quota)
+  const readPageCall = turn1.toolCalls.find((tc) => tc.name === 'read_page_range')
+  if (readPageCall && hasIndex && !signal.aborted) {
+    toolStepsUsed = 1
+    const reqFileName = String(readPageCall.args.fileName ?? '').trim()
+    const fromPage = Math.max(1, Number(readPageCall.args.fromPage) || 1)
+    const toPage = Math.min(fromPage + 2, Math.max(fromPage, Number(readPageCall.args.toPage) || fromPage))
+    const reqNorm = normalizeVietnamese(reqFileName)
+    const matchedFile =
+      wsFiles.find((f) => {
+        const fn = normalizeVietnamese(f.name)
+        const stem = fn.replace(/\.[^.]+$/, '')
+        return reqNorm && (fn.includes(reqNorm) || reqNorm.includes(stem))
+      }) ??
+      (activeCtx?.fileId ? wsFiles.find((f) => f.id === activeCtx.fileId) : undefined)
+
+    if (matchedFile) {
+      const extraRows = getChunksByPageRange(db, matchedFile.id, fromPage, toPage, 6)
+      const seenIds = new Set(effectiveRows.map((r) => r.id))
+      const added: ChunkRow[] = []
+      for (const r of extraRows) {
+        if (!seenIds.has(r.id)) {
+          effectiveRows.push(r)
+          seenIds.add(r.id)
+          added.push(r)
+        }
+      }
+      if (added.length > 0) {
+        const startIdx = sources.length
+        const newRefs = added.map((r, i) => toSourceRef(r, `C${startIdx + i + 1}`))
+        sources.push(...newRefs)
+        emit({ requestId: req.requestId, type: 'sources', sources })
+        const extraBlock = buildContextBlock(
+          added.map((r, i) => ({
+            ref: `C${startIdx + i + 1}`,
+            fileName: basename(r.relPath),
+            label: r.label,
+            content: r.content
+          }))
+        )
+        const followContents: Content[] = [
+          ...contents,
+          ...(turn1.text.trim() ? [{ role: 'model' as const, parts: [{ text: turn1.text }] }] : []),
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Kết quả công cụ read_page_range("${matchedFile.name}", trang ${fromPage}..${toPage}):\n${extraBlock}\n\nHãy hoàn thiện câu trả lời đầy đủ dựa trên ngữ cảnh mới này.`
+              }
+            ]
+          }
+        ]
+        const turn2 = await streamTextWithTools(
+          {
+            system,
+            contents: followContents,
+            temperature: depth === 'detailed' || isVisual ? 0.3 : 0.2,
+            maxTokens: !isLocal ? (isVisual || depth === 'detailed' ? 8192 : 4096) : undefined,
+            tools: isVisual ? harnessTools.filter((t) => t.name === 'render_visual') : undefined
+          },
+          (t) => {
+            if (firstTokenMs === null) firstTokenMs = Date.now() - t0
+            emit({ requestId: req.requestId, type: 'token', text: t })
+          },
+          signal
+        )
+        full = turn1.text.trim() ? `${turn1.text}\n\n${turn2.text}` : turn2.text
+        allToolCalls.push(...turn2.toolCalls)
+      }
+    }
+  }
+
   const stripped = stripThinking(full)
   let rawForChat = stripped
   if (isVisual) {
-    const extracted = extractVisualLesson(stripped, randomUUID(), req.text.slice(0, 60))
-    if (extracted.lesson) {
-      extracted.lesson.html = renderLessonMathInHtml(extracted.lesson.html)
-      lessonCache.set(extracted.lesson)
+    const lessonId = randomUUID()
+    const fallbackTitle = req.text.slice(0, 60)
+    let lessonSaved = false
+
+    // Ưu tiên 1: Native Tool Call `render_visual` (0 API call thêm!)
+    const visualTool = allToolCalls.find((tc) => tc.name === 'render_visual')
+    if (visualTool) {
+      const candidate =
+        visualTool.args && typeof visualTool.args.spec === 'object' && visualTool.args.spec !== null
+          ? visualTool.args.spec
+          : visualTool.args
+      const parsed = VisualSpecSchema.safeParse(candidate)
+      if (parsed.success) {
+        const mathCheck = validateVisualSpecMath(parsed.data)
+        if (mathCheck.ok) {
+          const title = (parsed.data.title || fallbackTitle).trim().slice(0, 80)
+          persistLesson({
+            id: lessonId,
+            title,
+            html: '',
+            spec: parsed.data,
+            createdAt: Date.now()
+          })
+          const cardLink = `[${title.replace(/[[\]]/g, '')}](lesson:${lessonId})`
+          rawForChat = stripped.trim()
+            ? `${stripped.trim()}\n\n${cardLink}`
+            : `Mình đã tạo mô phỏng tương tác cho bạn — nhấn vào thẻ bên dưới để mở ở khung giữa nhé.\n\n${cardLink}`
+          lessonSaved = true
+        } else {
+          logger.warn(`[render_visual tool] Math validation failed: ${mathCheck.error}`)
+        }
+      }
     }
-    rawForChat = extracted.contentForChat
+
+    // Ưu tiên 2: Fenced `noesis-spec` JSON trong text
+    if (!lessonSaved) {
+      const specResult = extractVisualSpec(stripped, lessonId, fallbackTitle)
+      if (specResult.lesson?.spec) {
+        const mathCheck = validateVisualSpecMath(specResult.lesson.spec)
+        if (mathCheck.ok) {
+          persistLesson(specResult.lesson)
+          rawForChat = specResult.contentForChat
+          lessonSaved = true
+        } else {
+          logger.warn(`[VisualSpec] Math validation failed: ${mathCheck.error}`)
+        }
+      }
+    }
+
+    // Ưu tiên 3: Fenced `html` sandbox fallback (có sẵn Chart.js / Math.js / KaTeX offline)
+    if (!lessonSaved) {
+      const extracted = extractVisualLesson(stripped, lessonId, fallbackTitle)
+      if (extracted.lesson) {
+        extracted.lesson.html = renderLessonMathInHtml(extracted.lesson.html)
+        persistLesson(extracted.lesson)
+      }
+      rawForChat = extracted.contentForChat
+    }
   }
 
   const { text: finalText } = normalizeCitations(
@@ -317,7 +549,7 @@ export async function runRag(
     role: 'assistant',
     content: finalWithStop,
     sources: finalSources,
-    mode: req.mode,
+    mode: effectiveMode,
     imageThumb: null
   })
 
@@ -328,6 +560,6 @@ export async function runRag(
     finalText: finalWithStop
   })
   logger.info(
-    `[RAG timing] intent=full provider=${provider} mode=${req.mode} depth=${depth} chunks=${effectiveRows.length} condense=${condenseMs}ms retrieve=${retrieveMs}ms firstToken=${firstTokenMs ?? -1}ms total=${Date.now() - t0}ms`
+    `[RAG timing] intent=full provider=${provider} mode=${effectiveMode} requestedMode=${req.mode} depth=${depth} chunks=${effectiveRows.length} toolSteps=${toolStepsUsed} tools=${allToolCalls.map((t) => t.name).join(',') || 'none'} condense=${condenseMs}ms retrieve=${retrieveMs}ms firstToken=${firstTokenMs ?? -1}ms total=${Date.now() - t0}ms`
   )
 }

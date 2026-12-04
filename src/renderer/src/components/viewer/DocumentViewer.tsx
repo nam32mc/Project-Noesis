@@ -77,10 +77,13 @@ export const DocumentViewer: React.FC = () => {
             <div
               key={tab.fileId}
               style={{
-                display: isActive ? 'flex' : 'none',
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
                 flexDirection: 'column',
-                height: '100%',
-                width: '100%'
+                visibility: isActive ? 'visible' : 'hidden',
+                pointerEvents: isActive ? 'auto' : 'none',
+                zIndex: isActive ? 1 : 0
               }}
             >
               {isLesson && (

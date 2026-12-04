@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { buildChitchatSystem, buildSystemPrompt } from './prompts'
 
 describe('buildSystemPrompt', () => {
-  it('removes 2-4 sentence cap and enables pedagogical structure for detailed visual Cloud mode', () => {
+  it('uses subject-agnostic component catalog and offline sandbox assets for Cloud visual mode', () => {
     const prompt = buildSystemPrompt({
       mode: 'visual',
       depth: 'detailed',
@@ -10,20 +10,25 @@ describe('buildSystemPrompt', () => {
     })
 
     expect(prompt).not.toContain('2–4 câu tóm tắt cốt lõi')
+    expect(prompt).not.toContain('Gauss-Jordan')
     expect(prompt).toContain('Trực giác & Bản chất')
-    expect(prompt).toContain('Ví dụ minh họa')
-    expect(prompt).toContain('Chú thích màu (Legend)')
-    expect(prompt).toContain('Đang quan sát gì?')
+    expect(prompt).toContain('Component Catalog')
+    expect(prompt).toContain('noesis-spec')
+    expect(prompt).toContain('noesis-lesson://assets/chart.umd.js')
+    expect(prompt).toContain('noesis-lesson://assets/math.js')
+    expect(prompt).toContain('noesis-lesson://assets/katex.min.js')
   })
 
-  it('keeps compact HTML instructions for local small models in visual mode', () => {
+  it('uses compact catalog-only prompt without raw HTML sandbox for Local 9B visual mode', () => {
     const prompt = buildSystemPrompt({
       mode: 'visual',
       depth: 'balanced',
       isLocal: true
     })
 
-    expect(prompt).toContain('~90–125 dòng')
+    expect(prompt).toContain('Component Catalog')
+    expect(prompt).toContain('noesis-spec')
+    expect(prompt).not.toContain('noesis-lesson://assets/chart.umd.js')
     expect(prompt).toContain('Độ sâu VỪA')
   })
 
@@ -36,7 +41,7 @@ describe('buildSystemPrompt', () => {
     })
 
     expect(prompt).toContain('=== MÔ PHỎNG TRƯỚC ĐÓ ===')
-    expect(prompt).toContain('NÂNG CẤP trực tiếp mô phỏng trước đó')
+    expect(prompt).toContain('nâng cấp từ bản trước')
   })
 
   it('respects concise, balanced, and detailed depths for rag and socratic modes', () => {

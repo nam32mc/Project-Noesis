@@ -68,7 +68,16 @@ export function registerChatIpc(): void {
       text: z.string().min(1),
       mode: z.enum(['rag', 'socratic', 'visual']),
       depth: z.enum(['concise', 'balanced', 'detailed']).optional(),
-      reveal: z.boolean().optional()
+      reveal: z.boolean().optional(),
+      activeContext: z
+        .object({
+          fileId: z.string().optional(),
+          fileName: z.string().optional(),
+          page: z.number().int().min(1).optional(),
+          lessonId: z.string().optional(),
+          lessonTitle: z.string().optional()
+        })
+        .optional()
     }),
     async (req) => {
       const session = getSessionById(req.sessionId)
@@ -104,6 +113,7 @@ export function registerChatIpc(): void {
           mode: req.mode,
           depth: req.depth ?? 'detailed',
           reveal: !!req.reveal,
+          activeContext: req.activeContext,
           history
         },
         (event) => {

@@ -5,6 +5,7 @@ import { ipc } from '../../lib/ipc'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useUiStore } from '../../stores/uiStore'
 import { FOCUS_CHAT_EVENT } from '../../hooks/useGlobalShortcuts'
+import { VisualSpecRenderer } from './visual/VisualSpecRenderer'
 
 interface LessonViewerProps {
   lessonId: string
@@ -119,12 +120,14 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
   }
 
   const handleCopyCode = (): void => {
-    if (!lesson?.html) return
-    void navigator.clipboard.writeText(lesson.html)
+    const payload = lesson?.spec ? JSON.stringify(lesson.spec, null, 2) : lesson?.html
+    if (!payload) return
+    void navigator.clipboard.writeText(payload)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
 
+  const isSpecLesson = Boolean(lesson?.spec)
   const title = lesson?.title || 'Bài giảng trực quan'
 
   return (
@@ -172,20 +175,26 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
               fontSize: '10px',
               padding: '1px 6px',
               borderRadius: '10px',
-              background: 'var(--bg-hover)',
-              color: 'var(--text-muted)',
-              border: '1px solid var(--border)',
+              background: isSpecLesson ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-hover)',
+              color: isSpecLesson ? '#34d399' : 'var(--text-muted)',
+              border: isSpecLesson ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid var(--border)',
               flexShrink: 0
             }}
           >
-            Cache tạm (tự dọn)
+            {isSpecLesson ? 'Engine Offline (SQLite)' : 'HTML (SQLite)'}
           </span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
           <button
             type="button"
-            title={viewMode === 'preview' ? 'Xem mã nguồn HTML' : 'Xem giao diện trực quan'}
+            title={
+              viewMode === 'preview'
+                ? isSpecLesson
+                  ? 'Xem đặc tả JSON'
+                  : 'Xem mã nguồn HTML'
+                : 'Xem giao diện trực quan'
+            }
             onClick={() => setViewMode((m) => (m === 'preview' ? 'code' : 'preview'))}
             style={{
               display: 'inline-flex',
@@ -201,7 +210,7 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
             }}
           >
             {viewMode === 'preview' ? <Code2 size={13} /> : <Eye size={13} />}
-            <span>{viewMode === 'preview' ? 'Mã HTML' : 'Trực quan'}</span>
+            <span>{viewMode === 'preview' ? (isSpecLesson ? 'Spec JSON' : 'Mã HTML') : 'Trực quan'}</span>
           </button>
 
           <button
@@ -275,7 +284,7 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
             }}
           >
             <Download size={13} />
-            <span>{saving ? 'Đang lưu...' : 'Lưu file HTML...'}</span>
+            <span>{saving ? 'Đang lưu...' : isSpecLesson ? 'Lưu Spec JSON...' : 'Lưu file HTML...'}</span>
           </button>
         </div>
       </div>
@@ -283,20 +292,24 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
       {/* Vùng hiển thị chính */}
       <div style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}>
         {viewMode === 'preview' ? (
-          <iframe
-            ref={iframeRef}
-            key={`${lessonId}-${reloadNonce}`}
-            title={title}
-            sandbox="allow-scripts"
-            src={`noesis-lesson://lesson/${encodeURIComponent(lessonId)}?v=${reloadNonce}`}
-            style={{
-              width: '100%',
-              height: '100%',
-              border: 'none',
-              display: 'block',
-              background: '#1e1e1e'
-            }}
-          />
+          lesson?.spec ? (
+            <VisualSpecRenderer key={`${lessonId}-${reloadNonce}`} spec={lesson.spec} />
+          ) : (
+            <iframe
+              ref={iframeRef}
+              key={`${lessonId}-${reloadNonce}`}
+              title={title}
+              sandbox="allow-scripts"
+              src={`noesis-lesson://lesson/${encodeURIComponent(lessonId)}?v=${reloadNonce}`}
+              style={{
+                width: '100%',
+                height: '100%',
+                border: 'none',
+                display: 'block',
+                background: '#1e1e1e'
+              }}
+            />
+          )
         ) : (
           <div
             style={{
@@ -336,7 +349,7 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
                 ) : (
                   <Copy size={12} />
                 )}
-                <span>{copied ? 'Đã sao chép' : 'Sao chép mã HTML'}</span>
+                <span>{copied ? 'Đã sao chép' : isSpecLesson ? 'Sao chép Spec JSON' : 'Sao chép mã HTML'}</span>
               </button>
             </div>
             <pre
@@ -352,7 +365,11 @@ export const LessonViewer: React.FC<LessonViewerProps> = ({ lessonId, active }) 
                 userSelect: 'text'
               }}
             >
-              <code>{lesson?.html || '// Không còn mã nguồn trong bộ nhớ đệm'}</code>
+              <code>
+                {lesson?.spec
+                  ? JSON.stringify(lesson.spec, null, 2)
+                  : lesson?.html || '// Không tìm thấy mã nguồn bài giảng'}
+              </code>
             </pre>
           </div>
         )}

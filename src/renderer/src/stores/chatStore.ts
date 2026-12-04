@@ -51,7 +51,7 @@ export const useChatStore = create<ChatState>()(
       streamRequestId: null,
       streamText: '',
       streamSources: [],
-      mode: 'visual',
+      mode: 'rag',
       depth: 'detailed',
 
       loadSessions: async (workspaceId: string) => {
@@ -158,12 +158,42 @@ export const useChatStore = create<ChatState>()(
         tokenBuffer = ''
 
         try {
+          const wsState = useWorkspaceStore.getState()
+          let activeContext:
+            | {
+                fileId?: string
+                fileName?: string
+                page?: number
+                lessonId?: string
+                lessonTitle?: string
+              }
+            | undefined
+          if (wsState.activeFileId) {
+            if (wsState.activeFileId.startsWith('lesson:')) {
+              const lessonId = wsState.activeFileId.slice('lesson:'.length)
+              activeContext = {
+                lessonId,
+                lessonTitle: wsState.lessonTitles[lessonId]
+              }
+            } else {
+              const activeFile = wsState.files.find((f) => f.id === wsState.activeFileId)
+              if (activeFile) {
+                activeContext = {
+                  fileId: activeFile.id,
+                  fileName: activeFile.name,
+                  page: wsState.filePages[activeFile.id]
+                }
+              }
+            }
+          }
+
           const { requestId } = await ipc('chat:send', {
             sessionId: currentSessionId,
             text,
             mode,
             depth,
-            reveal
+            reveal,
+            activeContext
           })
           set({ streamRequestId: requestId })
         } catch (err) {
@@ -324,14 +354,14 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: 'noesis-chat-mode',
-      version: 2,
-      migrate: (persisted: unknown) => {
+      version: 3,
+      migrate: (persisted: unknown, version: number) => {
         const p = (persisted ?? {}) as Partial<{
           mode: 'rag' | 'socratic' | 'visual'
           depth: AnswerDepth
         }>
         return {
-          mode: p.mode ?? ('visual' as const),
+          mode: version < 3 ? ('rag' as const) : (p.mode ?? ('rag' as const)),
           depth: p.depth ?? ('detailed' as const)
         }
       },

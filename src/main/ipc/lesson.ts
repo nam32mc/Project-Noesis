@@ -13,9 +13,35 @@ import { AppException } from '../ai/errors'
 import { generateOnce } from '../ai/generate'
 import { LESSON_FIX_SYSTEM } from '../ai/prompts'
 import { renderLessonMathInHtml } from '../core/render-lesson-math'
+import { getVisualLessonById, saveVisualLesson } from '../db/lesson-repo'
+import type { VisualLesson } from '@shared/types'
 
-// Bộ nhớ đệm tạm trong RAM: tối đa 15 bài gần nhất, tự dọn sau 2 giờ hoặc khi thoát app
-export const lessonCache = new LessonCache(15, 2 * 60 * 60 * 1000)
+// Bộ nhớ đệm RAM (read-through) kết hợp lưu bền SQLite để link bài giảng không chết khi mở lại app
+export const lessonCache = new LessonCache(25, 2 * 60 * 60 * 1000)
+
+export function persistLesson(lesson: VisualLesson): void {
+  lessonCache.set(lesson)
+  try {
+    saveVisualLesson(lesson)
+  } catch {
+    // fallback RAM cache nếu DB chưa sẵn sàng (vd unit test không mở DB)
+  }
+}
+
+export function loadLesson(lessonId: string): VisualLesson | null {
+  const cached = lessonCache.get(lessonId)
+  if (cached) return cached
+  try {
+    const fromDb = getVisualLessonById(lessonId)
+    if (fromDb) {
+      lessonCache.set(fromDb)
+      return fromDb
+    }
+  } catch {
+    // ignore
+  }
+  return null
+}
 
 function toSafeHtmlFileName(title: string): string {
   const cleaned = title
@@ -33,7 +59,7 @@ export function registerLessonIpc(): void {
       lessonId: z.string().min(1)
     }),
     (req) => {
-      return lessonCache.get(req.lessonId)
+      return loadLesson(req.lessonId)
     }
   )
 
@@ -43,20 +69,27 @@ export function registerLessonIpc(): void {
       lessonId: z.string().min(1)
     }),
     async (req) => {
-      const lesson = lessonCache.get(req.lessonId)
+      const lesson = loadLesson(req.lessonId)
       if (!lesson) {
         throw new AppException(
           'NOT_FOUND',
-          'Bài giảng tạm đã hết hạn hoặc được dọn khỏi bộ nhớ đệm.'
+          'Không tìm thấy bài giảng tương tác này trong cơ sở dữ liệu.'
         )
       }
 
       const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-      const dialogOpts: Electron.SaveDialogOptions = {
-        title: 'Lưu bài giảng HTML',
-        defaultPath: `${toSafeHtmlFileName(lesson.title)}.html`,
-        filters: [{ name: 'HTML Files', extensions: ['html'] }]
-      }
+      const isSpecOnly = Boolean(lesson.spec && !lesson.html)
+      const dialogOpts: Electron.SaveDialogOptions = isSpecOnly
+        ? {
+            title: 'Lưu đặc tả bài giảng (JSON)',
+            defaultPath: `${toSafeHtmlFileName(lesson.title)}.json`,
+            filters: [{ name: 'JSON Files', extensions: ['json'] }]
+          }
+        : {
+            title: 'Lưu bài giảng HTML',
+            defaultPath: `${toSafeHtmlFileName(lesson.title)}.html`,
+            filters: [{ name: 'HTML Files', extensions: ['html'] }]
+          }
 
       const result = win
         ? await dialog.showSaveDialog(win, dialogOpts)
@@ -66,7 +99,8 @@ export function registerLessonIpc(): void {
         return { savedPath: null }
       }
 
-      await writeFile(result.filePath, lesson.html, 'utf-8')
+      const payload = isSpecOnly ? JSON.stringify(lesson.spec, null, 2) : lesson.html
+      await writeFile(result.filePath, payload, 'utf-8')
       return { savedPath: result.filePath }
     }
   )
@@ -78,11 +112,11 @@ export function registerLessonIpc(): void {
       errorMessage: z.string().min(1)
     }),
     async (req) => {
-      const lesson = lessonCache.get(req.lessonId)
+      const lesson = loadLesson(req.lessonId)
       if (!lesson) {
         throw new AppException(
           'NOT_FOUND',
-          'Bài giảng tạm đã hết hạn hoặc được dọn khỏi bộ nhớ đệm.'
+          'Không tìm thấy bài giảng tương tác này trong cơ sở dữ liệu.'
         )
       }
 
@@ -120,7 +154,7 @@ export function registerLessonIpc(): void {
         html: fixedHtml,
         createdAt: Date.now()
       }
-      lessonCache.set(updated)
+      persistLesson(updated)
       return updated
     }
   )

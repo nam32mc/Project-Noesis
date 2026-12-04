@@ -10,6 +10,7 @@ import type {
   ApiProvider,
   ModelOption,
   AnswerDepth,
+  ActiveViewerContext,
   ChatEvent,
   IndexProgress,
   VisualLesson
@@ -96,6 +97,7 @@ export interface IpcInvokeMap {
       mode: 'rag' | 'socratic' | 'visual'
       depth?: AnswerDepth
       reveal?: boolean
+      activeContext?: ActiveViewerContext
     }
     res: { requestId: string }
   }

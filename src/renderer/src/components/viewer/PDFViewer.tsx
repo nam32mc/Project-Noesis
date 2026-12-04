@@ -80,6 +80,10 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [active])
 
+  useEffect(() => {
+    useWorkspaceStore.getState().setFilePage(fileId, currentPage)
+  }, [fileId, currentPage])
+
   // Nạp tài liệu khi tab active lần đầu
   const loadDocument = useCallback(async () => {
     if (hasLoadedRef.current) return
@@ -126,11 +130,11 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
     }
   }, [active, loadDocument])
 
-  const scrollToPage = useCallback((pageNum: number) => {
+  const scrollToPage = useCallback((pageNum: number, instant = false) => {
     if (!scrollRef.current) return
     const target = scrollRef.current.querySelector(`[data-page="${pageNum}"]`) as HTMLElement | null
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      target.scrollIntoView({ behavior: instant ? 'auto' : 'smooth', block: 'start' })
       setCurrentPage(pageNum)
       setPageInput(String(pageNum))
     }
@@ -147,7 +151,8 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
     const jumpNonce = pendingJump.nonce
 
     if (first) {
-      scrollToPage(first.page)
+      // Nhảy ngay (instant) để trang đích + các trang lân cận vẽ tức thì, không bị trắng chờ scroll
+      scrollToPage(first.page, true)
 
       if (jumpTimerRef.current !== null) {
         clearTimeout(jumpTimerRef.current)
@@ -162,14 +167,14 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
           const targetY = pageEl.offsetTop + firstRect.y * pageEl.offsetHeight - 80
           scrollRef.current.scrollTo({
             top: Math.max(0, targetY),
-            behavior: 'smooth'
+            behavior: 'auto'
           })
         }
         setHighlight({
           nonce: jumpNonce,
           pages
         })
-      }, 70)
+      }, 40)
     }
 
     clearJump()
@@ -539,6 +544,8 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
           const pageNum = i + 1
           const size = sizes[i] || { w: 600, h: 800 }
           const pageHighlight = highlight?.pages.find((p) => p.page === pageNum)
+          const forceVisible =
+            active && (Math.abs(pageNum - currentPage) <= 2 || Boolean(pageHighlight))
           return (
             <PdfPage
               key={pageNum}
@@ -546,6 +553,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
               pageNum={pageNum}
               size={size}
               scale={scale}
+              forceVisible={forceVisible}
               snipping={
                 snipMode
                   ? {

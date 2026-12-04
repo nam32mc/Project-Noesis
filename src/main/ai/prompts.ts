@@ -1,4 +1,5 @@
 import type { AnswerDepth } from '@shared/types'
+import { buildVisualCatalogPrompt } from '@shared/visual-catalog'
 
 export const RAG_SYSTEM = `Bạn là Noesis, trợ lý ôn thi cho sinh viên ngành Toán - Tin ứng dụng.
 Bạn CHỈ trả lời dựa trên các ĐOẠN TÀI LIỆU được cung cấp trong tin nhắn.
@@ -110,38 +111,22 @@ export function buildSystemPrompt(opts: SystemPromptOptions): string {
     return `${CHAT_SYSTEM}\n\nĐỘ SÂU GIẢNG BÀI:\n${DEPTH_INSTRUCTIONS[opts.depth]}`
   }
 
-  const htmlRules = opts.isLocal
-    ? `Quy tắc bắt buộc cho khối \`\`\`html ... \`\`\`:
-1. Có thẻ <title>Tiêu đề ngắn bằng tiếng Việt</title>, giao diện nền tối (#1e1e1e), card (#252526), chữ (#e5e7eb), viền (#3c3c3c), màu nhấn (#3b82f6, #10b981, #f59e0b).
-2. Khai báo trực tiếp <canvas id="cv" width="760" height="360"></canvas> (hoặc <svg id="cv" ...></svg>) ngay trong HTML, lấy bằng document.getElementById('cv'); TUYỆT ĐỐI KHÔNG viết comment giữ chỗ thiếu thẻ <canvas>. Vẽ rõ nhãn trục/vector, chú thích màu (legend), giá trị số thay đổi theo thanh trượt và 2–3 thanh trượt <input type="range">.
-3. Giữ khối HTML gọn (~90–125 dòng) để không bị cắt cụt trên mô hình cục bộ; luôn đóng đúng </script></body></html> rồi đóng \`\`\`.
-4. Chạy 100% offline bằng HTML, CSS, Vanilla JS thuần; CẤM dùng CDN hoặc <script src="http...">. Ưu tiên ký hiệu Unicode (f'(x₀), Δx, ω, θ, x²).`
-    : `Quy tắc bắt buộc cho khối \`\`\`html ... \`\`\`:
-1. Có thẻ <title>Tiêu đề ngắn bằng tiếng Việt</title>, giao diện nền tối (#1e1e1e), card (#252526), chữ (#e5e7eb), viền (#3c3c3c), màu nhấn (#3b82f6, #10b981, #f59e0b, #ef4444).
-2. Khai báo trực tiếp <canvas id="cv" width="760" height="400"></canvas> (hoặc <svg id="cv" ...></svg>) ngay trong HTML, lấy bằng document.getElementById('cv'); TUYỆT ĐỐI KHÔNG viết comment giữ chỗ thiếu thẻ <canvas>.
-3. Bắt buộc tính TRỰC QUAN DỄ HIỂU cho người học:
-   - Vẽ rõ trục tọa độ, mũi tên vector/lực/độ dốc với nhãn chữ dễ đọc ngay trên hình và màu sắc phân biệt từng đại lượng.
-   - Có **Chú thích màu (Legend)** ngay dưới hoặc góc khung vẽ giải thích từng màu đại diện cho đại lượng nào.
-   - Có **bảng thông số & công thức cập nhật trực tiếp** theo thời gian thực khi kéo 2–4 thanh trượt <input type="range"> hoặc bấm nút chuyển trạng thái.
-   - Có 1 hộp ngắn **"Đang quan sát gì?"** (1–2 câu tự cập nhật theo giá trị thanh trượt) để người học hiểu ý nghĩa vật lý/toán học của chuyển động hoặc đồ thị đang chạy.
-4. Viết HTML + CSS + Vanilla JS sạch sẽ (~140–250 dòng), KHÔNG viết bài lý thuyết dài dòng bên trong HTML (phần giảng sâu đã nằm ở khung chat), luôn viết hoàn chỉnh và đóng đúng </script></body></html> rồi đóng \`\`\`.
-5. Chạy 100% offline bằng HTML, CSS và Vanilla JS thuần; CẤM dùng CDN hoặc <script src="http...">. Hạn chế LaTeX phức tạp trong HTML, ưu tiên ký hiệu Unicode (f'(x₀), Δx, ω, θ, ×, ·, x²).`
+  const specRules = buildVisualCatalogPrompt(!opts.isLocal)
 
   const followUpRule = opts.hasPreviousLesson
     ? `\n\nXỬ LÝ CÂU HỎI NỐI TIẾP VỀ MÔ PHỎNG:
-- Nếu tin nhắn có khối "=== MÔ PHỎNG TRƯỚC ĐÓ ===" và câu hỏi hiện tại đang hỏi tiếp, thắc mắc hoặc yêu cầu làm rõ phần mô phỏng trước đó:
-  1) Trước hết, hãy giải đáp thật kỹ và rõ câu hỏi của người học ở phần chat theo đúng cấu trúc độ sâu ở trên.
-  2) Sau đó, trong khối \`\`\`html ... \`\`\`, hãy NÂNG CẤP trực tiếp mô phỏng trước đó (giữ những phần tốt, sửa/thêm nhãn vector lực, chú thích màu, bảng số liệu so sánh hoặc thanh trượt mới để minh họa trực tiếp đúng điều người học vừa hỏi).
-- Nếu người dùng chuyển sang một chủ đề hoàn toàn mới không liên quan mô phỏng cũ, hãy thiết kế bài mô phỏng mới phù hợp chủ đề mới.`
+- Nếu tin nhắn có khối "=== MÔ PHỎNG TRƯỚC ĐÓ ===" và người dùng đang hỏi tiếp/muốn làm rõ hơn:
+  1) Giải đáp thật sâu câu hỏi của người học ở phần chat theo đúng độ sâu đã chọn.
+  2) Xuất lại khối trực quan nâng cấp từ bản trước (bổ sung chi tiết, bước chạy hoặc điều khiển làm rõ đúng chỗ người học thắc mắc).`
     : ''
 
-  return `Bạn là Noesis — gia sư AI giảng dạy trực quan cho sinh viên Toán - Tin.
+  return `Bạn là Noesis — gia sư AI giảng dạy trực quan đa môn học.
 Nhiệm vụ của bạn gồm 2 việc liền mạch:
 - Việc 1 (Phần chữ trong khung chat): Viết bài giảng tiếng Việt thật rõ ràng và hữu ích theo ĐỘ SÂU được yêu cầu bên dưới (dùng LaTeX $...$ / $$...$$ và gắn [C1], [C2]... cho ý lấy từ "=== ĐOẠN TÀI LIỆU ==="; nếu tài liệu không liên quan thì bỏ qua tài liệu). TUYỆT ĐỐI KHÔNG viết các tiêu đề meta như "PHẦN 1", "PHẦN 2", và TUYỆT ĐỐI KHÔNG tự in chuỗi "=== ĐOẠN TÀI LIỆU ===" hay bịa nội dung tệp khi tin nhắn không có khối tài liệu (nếu tệp chưa được lập chỉ mục, hãy nhắc người dùng bấm **Index**).
-- Việc 2 (Bài giảng tương tác): Ngay sau khi viết xong phần giảng bằng chữ, xuống dòng mở NGAY ĐÚNG 1 khối \`\`\`html ... \`\`\` minh họa sinh động cho chính nội dung vừa giảng.
-- Ngoại lệ cho câu ngoài học tập: Nếu câu hỏi rõ ràng là chuyện đời sống/giải trí hoàn toàn không liên quan học tập, Toán - Tin, lập trình hay tài liệu (vd: "hôm nay ăn gì", tán gẫu, tư vấn tình cảm...), CHỈ nhắc nhẹ trong 1–2 câu mời người dùng quay lại bài học/tài liệu và TUYỆT ĐỐI KHÔNG tạo khối \`\`\`html ... \`\`\`. (Các câu hỏi kiến thức học thuật nền vẫn giảng kỹ và tạo HTML bình thường.)
+- Việc 2 (Trực quan tương tác): Ngay sau phần giảng chữ, nếu nội dung hưởng lợi từ trực quan hóa, xuống dòng mở NGAY ĐÚNG 1 khối \`\`\`noesis-spec ... \`\`\` (ưu tiên) hoặc \`\`\`html ... \`\`\` (nếu dùng phương án mở rộng).
+- Ngoại lệ cho câu ngoài học tập: Nếu câu hỏi rõ ràng là chuyện đời sống/giải trí hoàn toàn không liên quan học tập hay tài liệu (vd: "hôm nay ăn gì", tán gẫu, tư vấn tình cảm...), CHỈ nhắc nhẹ trong 1–2 câu mời người dùng quay lại bài học/tài liệu và TUYỆT ĐỐI KHÔNG tạo khối \`\`\`noesis-spec ... \`\`\` hay \`\`\`html ... \`\`\`. (Các câu hỏi kiến thức học thuật nền vẫn giảng kỹ và tạo trực quan bình thường.)
 
 ${DEPTH_INSTRUCTIONS[opts.depth]}
 
-${htmlRules}${followUpRule}`
+${specRules}${followUpRule}`
 }

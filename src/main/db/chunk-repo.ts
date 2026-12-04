@@ -175,3 +175,28 @@ export function getSampleChunksByFile(
   }
   return getChunksByIds(db, pickedIds)
 }
+
+export function getChunksByPageRange(
+  db: Database.Database,
+  fileId: string,
+  fromPage: number,
+  toPage: number,
+  limit = 8
+): ChunkRow[] {
+  if (limit <= 0) return []
+  const lo = Math.max(1, Math.floor(Math.min(fromPage, toPage)))
+  const hi = Math.max(lo, Math.floor(Math.max(fromPage, toPage)))
+  const rows = db
+    .prepare(
+      `SELECT id
+       FROM chunks
+       WHERE file_id = ? AND page_end >= ? AND page_start <= ?
+       ORDER BY chunk_index ASC
+       LIMIT ?`
+    )
+    .all(fileId, lo, hi, limit) as { id: number }[]
+  return getChunksByIds(
+    db,
+    rows.map((r) => r.id)
+  )
+}

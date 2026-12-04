@@ -90,28 +90,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
           <button
             type="button"
-            title="Chế độ Trực quan (Mặc định): Tự động thiết kế trang bài giảng HTML & đồ thị tương tác mở ở khung giữa"
-            onClick={() => setMode('visual')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              padding: '3px 8px',
-              fontSize: '11px',
-              borderRadius: 'var(--radius)',
-              border: 'none',
-              background: mode === 'visual' ? 'var(--bg-active)' : 'transparent',
-              color: mode === 'visual' ? 'var(--text-strong)' : 'var(--text-muted)',
-              cursor: 'pointer'
-            }}
-          >
-            <Sparkles size={12} style={{ color: mode === 'visual' ? '#f59e0b' : 'inherit' }} />
-            <span>Trực quan</span>
-          </button>
-
-          <button
-            type="button"
-            title="Trò chuyện: trợ lý AI tổng hợp — tự đọc tài liệu kèm trích dẫn khi câu hỏi liên quan"
+            title="Trò chuyện (Mặc định): trợ lý AI tổng hợp — tự đọc tài liệu kèm trích dẫn khi câu hỏi liên quan"
             onClick={() => setMode('rag')}
             style={{
               display: 'inline-flex',
@@ -128,6 +107,27 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
           >
             <MessageSquare size={12} />
             <span>Trò chuyện</span>
+          </button>
+
+          <button
+            type="button"
+            title="Chế độ Trực quan: tự động thiết kế bài giảng HTML & đồ thị tương tác khi câu hỏi phù hợp"
+            onClick={() => setMode('visual')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '3px 8px',
+              fontSize: '11px',
+              borderRadius: 'var(--radius)',
+              border: 'none',
+              background: mode === 'visual' ? 'var(--bg-active)' : 'transparent',
+              color: mode === 'visual' ? 'var(--text-strong)' : 'var(--text-muted)',
+              cursor: 'pointer'
+            }}
+          >
+            <Sparkles size={12} style={{ color: mode === 'visual' ? '#f59e0b' : 'inherit' }} />
+            <span>Trực quan</span>
           </button>
 
           <button

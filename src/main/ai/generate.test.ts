@@ -17,7 +17,7 @@ vi.mock('./client', () => ({
   })
 }))
 
-import { streamText } from './generate'
+import { streamText, streamTextWithTools } from './generate'
 import { toAppError } from './errors'
 
 function makeAsyncStream(items: string[], throwAfter?: Error): AsyncIterable<{ text?: string }> {
@@ -118,5 +118,53 @@ describe('Gemini streamText resilience', () => {
     const mapped = toAppError(new Error('Incomplete JSON segment at the end'), 'gemini')
     expect(mapped.code).toBe('API_ERROR')
     expect(mapped.message).toContain('bị ngắt giữa chừng')
+  })
+
+  it('collects native functionCalls alongside streamed prose in streamTextWithTools (single turn)', async () => {
+    mockGenerateContentStream.mockResolvedValueOnce({
+      async *[Symbol.asyncIterator]() {
+        yield { text: 'Giải thích trực giác về đạo hàm.' }
+        yield {
+          functionCalls: [
+            {
+              name: 'render_visual',
+              args: {
+                spec: {
+                  kind: 'calculus_2d',
+                  title: 'Đạo hàm',
+                  expr: 'x^2',
+                  xRange: [-3, 3],
+                  feature: 'tangent',
+                  x0: 1
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    const tokens: string[] = []
+    const res = await streamTextWithTools(
+      {
+        system: 'sys',
+        contents: [{ role: 'user', parts: [{ text: 'đạo hàm' }] }],
+        tools: [
+          {
+            name: 'render_visual',
+            description: 'render',
+            parameters: { type: 'object', properties: {} }
+          }
+        ]
+      },
+      (t) => tokens.push(t),
+      new AbortController().signal
+    )
+
+    expect(res.text).toBe('Giải thích trực giác về đạo hàm.')
+    expect(tokens).toEqual(['Giải thích trực giác về đạo hàm.'])
+    expect(res.toolCalls).toHaveLength(1)
+    expect(res.toolCalls[0].name).toBe('render_visual')
+    expect((res.toolCalls[0].args.spec as { kind: string }).kind).toBe('calculus_2d')
   })
 })

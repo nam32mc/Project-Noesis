@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyQuickIntent, normalizeVietnamese } from './intent'
+import { classifyQuickIntent, normalizeVietnamese, shouldGenerateVisual } from './intent'
 
 describe('normalizeVietnamese', () => {
   it('lowercases, trims, converts đ to d, and strips diacritics', () => {
@@ -95,5 +95,26 @@ describe('classifyQuickIntent', () => {
         sampleFiles
       )
     ).toBe('full')
+  })
+})
+
+describe('shouldGenerateVisual', () => {
+  it.each([
+    'Liệt kê các định lý quan trọng',
+    'Tóm tắt các khái niệm chính',
+    'Tổng hợp nội dung chương 4',
+    'Kể tên các tính chất của ma trận quán tính'
+  ])('returns false for pure text/overview query "%s"', (q) => {
+    expect(shouldGenerateVisual(q)).toBe(false)
+  })
+
+  it.each([
+    'Dạy tôi về đạo hàm',
+    'Lực gyro trong SE(3) để làm gì?',
+    'Liệt kê và vẽ sơ đồ các định lý quan trọng',
+    'Tóm tắt kèm mô phỏng trực quan cho chương 4',
+    'Vẽ đồ thị hàm y = x^2 - 2x'
+  ])('returns true for visual-worthy or explicit-visual query "%s"', (q) => {
+    expect(shouldGenerateVisual(q)).toBe(true)
   })
 })

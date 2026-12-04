@@ -14,6 +14,7 @@ interface WorkspaceState {
   files: FileEntry[]
   openTabs: { fileId: string }[]
   lessonTitles: Record<string, string>
+  filePages: Record<string, number>
   activeFileId: string | null
   pendingJump: PendingJump | null
   isLoading: boolean
@@ -25,6 +26,7 @@ interface WorkspaceState {
   openLesson: (lessonId: string, fallbackTitle?: string) => Promise<void>
   closeTab: (fileId: string) => void
   setActive: (fileId: string) => void
+  setFilePage: (fileId: string, page: number) => void
   jumpToSource: (src: SourceRef) => void
   clearJump: () => void
   loadInitial: () => Promise<void>
@@ -38,6 +40,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   files: [],
   openTabs: [],
   lessonTitles: {},
+  filePages: {},
   activeFileId: null,
   pendingJump: null,
   isLoading: false,
@@ -175,6 +178,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (useUiStore.getState().centerView !== 'documents') {
       useUiStore.getState().setCenterView('documents')
     }
+  },
+
+  setFilePage: (fileId: string, page: number) => {
+    if (get().filePages[fileId] === page) return
+    set((state) => ({ filePages: { ...state.filePages, [fileId]: page } }))
   },
 
   jumpToSource: (src: SourceRef) => {

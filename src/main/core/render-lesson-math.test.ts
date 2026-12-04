@@ -40,4 +40,16 @@ describe('render-lesson-math', () => {
     const html = '<div><canvas id="c"></canvas></div>'
     expect(renderLessonMathInHtml(html)).toBe(html)
   })
+
+  it('supports \\(...\\) and \\[...\\] delimiters while protecting <svg> elements untouched', () => {
+    const html =
+      '<p>Inline \\(\\alpha + \\beta\\) và block \\[M(\\theta) > 0\\]</p><svg><text x="10" y="20">$\\omega$</text></svg>'
+    const rendered = renderLessonMathInHtml(html)
+
+    expect(rendered).toContain('<math')
+    expect(rendered).toContain('display="block"')
+    expect(rendered).not.toContain('\\(\\alpha')
+    expect(rendered).not.toContain('\\[M(')
+    expect(rendered).toContain('<svg><text x="10" y="20">$\\omega$</text></svg>')
+  })
 })

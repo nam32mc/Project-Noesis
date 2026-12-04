@@ -113,6 +113,17 @@ export const MIGRATIONS: string[] = [
     total INTEGER NOT NULL,
     submitted_at INTEGER NOT NULL
   );
+  `,
+  // Migration 2: Lưu bền bài giảng trực quan (JSON VisualSpec 1–4 KB hoặc HTML)
+  `
+  CREATE TABLE IF NOT EXISTS visual_lessons (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    html TEXT NOT NULL DEFAULT '',
+    spec_json TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_visual_lessons_created ON visual_lessons(created_at DESC);
   `
 ]
 

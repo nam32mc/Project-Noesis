@@ -7,6 +7,7 @@ interface PdfPageProps {
   pageNum: number
   size: { w: number; h: number }
   scale: number
+  forceVisible?: boolean
   snipping?: { active: boolean; onCapture: (d: string) => void }
   children?: React.ReactNode
 }
@@ -16,12 +17,14 @@ export const PdfPage: React.FC<PdfPageProps> = ({
   pageNum,
   size,
   scale,
+  forceVisible = false,
   snipping,
   children
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(false)
+  const shouldRender = visible || forceVisible
 
   // Ảo hóa: chỉ vẽ khi trong hoặc gần vùng nhìn (rootMargin 1200px)
   useEffect(() => {
@@ -40,7 +43,7 @@ export const PdfPage: React.FC<PdfPageProps> = ({
     const canvas = canvasRef.current
     if (!canvas) return
 
-    if (!visible) {
+    if (!shouldRender) {
       // Giải phóng bộ nhớ khi ở xa vùng nhìn
       canvas.width = 0
       canvas.height = 0
@@ -86,7 +89,7 @@ export const PdfPage: React.FC<PdfPageProps> = ({
         // ignore cancel error
       }
     }
-  }, [visible, doc, pageNum, scale])
+  }, [shouldRender, doc, pageNum, scale])
 
   return (
     <div

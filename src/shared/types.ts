@@ -1,3 +1,5 @@
+import type { VisualSpec } from './visual-spec'
+
 export interface Rect {
   x: number
   y: number
@@ -21,7 +23,16 @@ export interface VisualLesson {
   id: string
   title: string
   html: string
+  spec?: VisualSpec
   createdAt: number
+}
+
+export interface ActiveViewerContext {
+  fileId?: string
+  fileName?: string
+  page?: number
+  lessonId?: string
+  lessonTitle?: string
 }
 
 export interface ModelOption {

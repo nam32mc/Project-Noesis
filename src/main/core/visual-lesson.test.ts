@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   LessonCache,
   VISUAL_STREAM_PLACEHOLDER,
+  buildPreviousLessonSnippet,
   extractVisualLesson,
   maskStreamingHtml,
   stripInjectedLessonScripts,
@@ -137,14 +138,33 @@ Vectơ xoắn kết hợp quay và tịnh tiến [C1].
     expect(lesson?.html.endsWith('</script></body></html>')).toBe(true)
   })
 
-  it('auto-inserts missing <canvas> when script queries canvas inside scene container', () => {
+  it('auto-inserts missing <canvas id="cv"> when script queries canvas inside scene container', () => {
     const qwenBuggyHtml = `<!DOCTYPE html><html lang="vi"><head><title>Robot</title></head><body>
       <div class="canvas-box" id="scene"><!-- Canvas sẽ được vẽ bằng JS --></div>
       <script>const c = document.getElementById('scene').querySelector('canvas'); const ctx = c.getContext('2d');</script>
     </body></html>`
 
     const { html } = wrapLessonHtml(qwenBuggyHtml)
-    expect(html).toContain('<div class="canvas-box" id="scene"><canvas width="760" height="360"></canvas>')
+    expect(html).toContain(
+      '<div class="canvas-box" id="scene"><canvas id="cv" width="760" height="360"></canvas>'
+    )
+    expect(html).toContain('canvas,svg{max-width:100%;height:auto;}')
+  })
+
+  it('auto-inserts <canvas id="cv"> when script uses document.getElementById("cv")', () => {
+    const buggy = `<!doctype html><html><head><title>Test</title></head><body><script>const cv = document.getElementById('cv'); cv.width = 760; const ctx = cv.getContext('2d');</script></body></html>`
+    const { html } = wrapLessonHtml(buggy)
+    expect(html).toContain('<canvas id="cv" width="760" height="360"></canvas>')
+  })
+
+  it('preserves tail <script> logic in buildPreviousLessonSnippet for long HTML', () => {
+    const padding = '/* css */ '.repeat(400)
+    const longHtml = `<!doctype html><html><head><title>SE3</title><style>${padding}</style></head><body><canvas id="cv"></canvas><script>function drawGyroVector(omega) { return omega * 2; }</script></body></html>`
+    const snippet = buildPreviousLessonSnippet(longHtml, 1000)
+
+    expect(snippet.length).toBeLessThanOrEqual(1050)
+    expect(snippet).toContain('<title>SE3</title>')
+    expect(snippet).toContain('drawGyroVector(omega)')
   })
 
   it('includes error postMessage hook and cleanly strips injected tags', () => {
@@ -154,5 +174,15 @@ Vectơ xoắn kết hợp quay và tịnh tiến [C1].
     expect(stripped).not.toContain('data-noesis-injected')
     expect(stripped).not.toContain('noesis:lesson-error')
     expect(stripped).toContain('<canvas id="c"></canvas>')
+  })
+
+  it('auto-injects offline Chart.js, Math.js, and KaTeX asset tags when referenced in custom HTML', () => {
+    const raw = `<!doctype html><html><head><title>Chart</title></head><body><canvas id="cv"></canvas><script>new Chart(ctx, {}); const v = math.evaluate('2+2'); katex.render('x^2', el);</script></body></html>`
+    const { html } = wrapLessonHtml(raw)
+    expect(html).toContain('noesis-lesson://assets/chart.umd.js')
+    expect(html).toContain('noesis-lesson://assets/math.js')
+    expect(html).toContain('noesis-lesson://assets/katex.min.js')
+    expect(html).toContain('noesis-lesson://assets/katex.min.css')
+    expect(stripInjectedLessonScripts(html)).not.toContain('noesis-lesson://assets/')
   })
 })

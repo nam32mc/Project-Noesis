@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react'
 import { Lightbulb, RotateCcw } from 'lucide-react'
 import type { Linalg2DSpec } from '@shared/visual-spec'
+import { MathText } from './MathText'
 
 interface Linalg2DViewProps {
   spec: Linalg2DSpec
@@ -122,7 +123,9 @@ export const Linalg2DView: React.FC<Linalg2DViewProps> = ({ spec }) => {
       <div>
         <h3 style={{ margin: 0, fontSize: '16px', color: '#f3f4f6' }}>{spec.title}</h3>
         {spec.subtitle && (
-          <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9ca3af' }}>{spec.subtitle}</p>
+          <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9ca3af' }}>
+            <MathText text={spec.subtitle} />
+          </p>
         )}
       </div>
 
@@ -409,7 +412,7 @@ export const Linalg2DView: React.FC<Linalg2DViewProps> = ({ spec }) => {
         >
           <Lightbulb size={16} style={{ color: '#f59e0b', flexShrink: 0, marginTop: '2px' }} />
           <div>
-            <strong>Thử thách Dự đoán – Quan sát:</strong> {spec.poeChallenge}
+            <strong>Thử thách Dự đoán – Quan sát:</strong> <MathText text={spec.poeChallenge} />
           </div>
         </div>
       )}

@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron'
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import type { Content } from '@google/genai'
+import type { ChatEvent } from '@shared/types'
 import { handle } from './register'
 import { getSessionById, addMessage, setTitleIfEmpty } from '../db/chat-repo'
 import { streamText } from '../ai/generate'
@@ -95,7 +96,7 @@ export function registerSnapshotIpc(): void {
         try {
           // Thông báo sources rỗng ngay từ đầu
           const windows = BrowserWindow.getAllWindows()
-          const sendEvent = (event: unknown): void => {
+          const sendEvent = (event: ChatEvent): void => {
             if (windows.length > 0 && !windows[0].isDestroyed()) {
               windows[0].webContents.send('chat:event', event)
             }
@@ -124,7 +125,7 @@ export function registerSnapshotIpc(): void {
           )
 
           // Lưu tin nhắn assistant vào DB
-          addMessage({
+          const assistantMsg = addMessage({
             sessionId: req.sessionId,
             role: 'assistant',
             content: fullText,
@@ -136,8 +137,8 @@ export function registerSnapshotIpc(): void {
           sendEvent({
             requestId,
             type: 'done',
-            fullText,
-            cited: []
+            messageId: assistantMsg.id,
+            finalText: fullText
           })
         } catch (err) {
           const appErr = toAppError(err, getProvider())

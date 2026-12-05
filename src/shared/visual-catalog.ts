@@ -16,7 +16,7 @@ export const VISUAL_CATALOG: readonly VisualCatalogEntry[] = [
     whenToUse:
       'Mọi tiến trình nhiều bước, biến đổi bảng/ma trận/mảng/trạng thái theo trình tự, hoặc mô phỏng luồng hoạt động từng bước.',
     schemaSummary:
-      '{"kind":"algo_stepper","title":string,"subtitle"?:string,"pseudocode":string[],"steps":[{"label":string,"explanation":string,"activeLine"?:number,"matrix"?:number[][],"augmentedCols"?:number,"highlightRow"?:number,"targetRow"?:number,"pivotCell"?:[row,col],"array"?:(number|string)[],"pointers"?:Record<string,number>,"highlightIndices"?:number[],"metrics"?:Record<string,string|number>}],"poeChallenge"?:string}'
+      '{"kind":"algo_stepper","title":string,"subtitle"?:string,"pseudocode":string[],"steps":[{"label":string,"explanation":string,"activeLine"?:number,"matrix"?:number[][],"augmentedCols"?:number,"highlightRow"?:number(hàng trụ/hàng tham chiếu),"targetRow"?:number(hàng đang biến đổi),"pivotCell"?:[row,col],"array"?:(number|string)[],"pointers"?:Record<string,number>,"highlightIndices"?:number[],"metrics"?:Record<string,string|number>}],"poeChallenge"?:string}'
   },
   {
     kind: 'calculus_2d',

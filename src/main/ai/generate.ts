@@ -300,12 +300,23 @@ function isIncompleteStreamError(err: unknown): boolean {
   return INCOMPLETE_STREAM_RE.test(msg)
 }
 
-function isLikelyTruncatedResponse(text: string): boolean {
+export function isLikelyTruncatedResponse(text: string): boolean {
   const trimmed = text.trim()
   if (trimmed.length < 20) return true
   const fenceCount = (text.match(/```/g) ?? []).length
   if (fenceCount % 2 !== 0) return true
   if (/```(?:html|htm|noesis-html)\b/i.test(text) && !/<\/html>/i.test(text)) {
+    return true
+  }
+  // Kiểm tra ngoặc tròn chưa đóng (vd: "(thường gặp trong môn Đại số tuyến tính, phần Các phép")
+  const openParens = (trimmed.match(/\(/g) ?? []).length
+  const closeParens = (trimmed.match(/\)/g) ?? []).length
+  if (openParens > closeParens) return true
+  // Kiểm tra cặp dấu $ không escape bị lẻ (công thức LaTeX đang dở)
+  const unescapedDollars = (trimmed.replace(/\\\$|\$\$/g, '').match(/\$/g) ?? []).length
+  if (unescapedDollars % 2 !== 0) return true
+  // Nếu không kết thúc bằng dấu kết câu/khối hợp lệ (sau khi bỏ dòng/khoảng trắng cuối)
+  if (!/[.!?:)\]}"'`$*_…>;\u201d\u2019]$/.test(trimmed)) {
     return true
   }
   return false

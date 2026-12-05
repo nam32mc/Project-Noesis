@@ -17,7 +17,7 @@ vi.mock('./client', () => ({
   })
 }))
 
-import { streamText, streamTextWithTools } from './generate'
+import { streamText, streamTextWithTools, isLikelyTruncatedResponse } from './generate'
 import { toAppError } from './errors'
 
 function makeAsyncStream(items: string[], throwAfter?: Error): AsyncIterable<{ text?: string }> {
@@ -166,5 +166,31 @@ describe('Gemini streamText resilience', () => {
     expect(res.toolCalls).toHaveLength(1)
     expect(res.toolCalls[0].name).toBe('render_visual')
     expect((res.toolCalls[0].args.spec as { kind: string }).kind).toBe('calculus_2d')
+  })
+
+  it('detects mid-sentence truncation and falls back to generateContent', async () => {
+    const partial =
+      'Dựa vào nội dung ma trận mở rộng và phép biến đổi tương đương trong ảnh (thường gặp trong môn Đại số tuyến tính, phần Các phép'
+    expect(isLikelyTruncatedResponse(partial)).toBe(true)
+    expect(isLikelyTruncatedResponse('Câu trả lời đầy đủ về ma trận mở rộng.')).toBe(false)
+
+    mockGenerateContentStream.mockResolvedValueOnce(
+      makeAsyncStream([partial], new Error('Incomplete JSON segment at the end'))
+    )
+    const fullReply = 'Dưới đây là 3 câu hỏi trắc nghiệm dựa trên ma trận trong ảnh.'
+    mockGenerateContent.mockResolvedValueOnce({ text: fullReply })
+
+    const tokens: string[] = []
+    const result = await streamText(
+      {
+        system: 'sys',
+        contents: [{ role: 'user', parts: [{ text: 'tạo câu hỏi' }] }]
+      },
+      (t) => tokens.push(t),
+      new AbortController().signal
+    )
+
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1)
+    expect(result).toBe(fullReply)
   })
 })

@@ -4,6 +4,7 @@ import { ipc } from '../lib/ipc'
 import type {
   ChatSession,
   ChatMessage,
+  ChatMode,
   SourceRef,
   ChatEvent,
   AnswerDepth
@@ -17,6 +18,7 @@ interface ChatState {
   messages: ChatMessage[]
   isStreaming: boolean
   streamRequestId: string | null
+  streamMode: ChatMode | null
   streamText: string
   streamSources: SourceRef[]
   mode: 'rag' | 'socratic' | 'visual'
@@ -49,6 +51,7 @@ export const useChatStore = create<ChatState>()(
       messages: [],
       isStreaming: false,
       streamRequestId: null,
+      streamMode: null,
       streamText: '',
       streamSources: [],
       mode: 'rag',
@@ -195,9 +198,9 @@ export const useChatStore = create<ChatState>()(
             reveal,
             activeContext
           })
-          set({ streamRequestId: requestId })
+          set({ streamRequestId: requestId, streamMode: mode })
         } catch (err) {
-          set({ isStreaming: false, streamRequestId: null })
+          set({ isStreaming: false, streamRequestId: null, streamMode: null })
           throw err
         }
       },
@@ -262,9 +265,9 @@ export const useChatStore = create<ChatState>()(
             question,
             thumbBase64: thumb
           })
-          set({ streamRequestId: requestId })
+          set({ streamRequestId: requestId, streamMode: 'snapshot' })
         } catch (err) {
-          set({ isStreaming: false, streamRequestId: null })
+          set({ isStreaming: false, streamRequestId: null, streamMode: null })
           throw err
         }
       },
@@ -280,8 +283,10 @@ export const useChatStore = create<ChatState>()(
       },
 
       handleEvent: (event: ChatEvent) => {
-        const { streamRequestId, messages, activeSessionId, mode, streamSources } = get()
+        const { streamRequestId, streamMode, messages, activeSessionId, mode, streamSources } =
+          get()
         if (event.requestId !== streamRequestId) return
+        const resolvedMode: ChatMode = streamMode ?? mode
 
         if (event.type === 'sources') {
           set({ streamSources: event.sources })
@@ -308,7 +313,7 @@ export const useChatStore = create<ChatState>()(
             role: 'assistant',
             content: event.finalText || fullText,
             sources: streamSources,
-            mode,
+            mode: resolvedMode,
             imageThumb: null,
             createdAt: Date.now()
           }
@@ -317,6 +322,7 @@ export const useChatStore = create<ChatState>()(
             messages: [...messages, assistantMsg],
             isStreaming: false,
             streamRequestId: null,
+            streamMode: null,
             streamText: '',
             streamSources: []
           })
@@ -338,7 +344,7 @@ export const useChatStore = create<ChatState>()(
             role: 'assistant',
             content: `⚠️ **Lỗi:** ${event.error.message || 'Không nhận được phản hồi từ mô hình AI.'}`,
             sources: [],
-            mode,
+            mode: resolvedMode,
             imageThumb: null,
             createdAt: Date.now()
           }
@@ -346,6 +352,7 @@ export const useChatStore = create<ChatState>()(
             messages: [...messages, errorMsg],
             isStreaming: false,
             streamRequestId: null,
+            streamMode: null,
             streamText: '',
             streamSources: []
           })

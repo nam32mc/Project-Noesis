@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef } from 'react'
 import { compile, type EvalFunction } from 'mathjs'
 import { Lightbulb, RotateCcw } from 'lucide-react'
 import type { Calculus2DSpec } from '@shared/visual-spec'
+import { MathText } from './MathText'
 
 interface Calculus2DViewProps {
   spec: Calculus2DSpec
@@ -191,7 +192,9 @@ export const Calculus2DView: React.FC<Calculus2DViewProps> = ({ spec }) => {
         <div>
           <h3 style={{ margin: 0, fontSize: '16px', color: '#f3f4f6' }}>{spec.title}</h3>
           {spec.subtitle && (
-            <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9ca3af' }}>{spec.subtitle}</p>
+            <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9ca3af' }}>
+              <MathText text={spec.subtitle} />
+            </p>
           )}
         </div>
         <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap' }}>
@@ -518,7 +521,7 @@ export const Calculus2DView: React.FC<Calculus2DViewProps> = ({ spec }) => {
         >
           <Lightbulb size={16} style={{ color: '#f59e0b', flexShrink: 0, marginTop: '2px' }} />
           <div>
-            <strong>Thử thách Dự đoán – Quan sát:</strong> {spec.poeChallenge}
+            <strong>Thử thách Dự đoán – Quan sát:</strong> <MathText text={spec.poeChallenge} />
           </div>
         </div>
       )}

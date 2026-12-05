@@ -11,6 +11,7 @@ import '@xyflow/react/dist/style.css'
 import katex from 'katex'
 import { Lightbulb } from 'lucide-react'
 import type { ConceptGraphSpec } from '@shared/visual-spec'
+import { MathText } from './MathText'
 
 interface ConceptGraphViewProps {
   spec: ConceptGraphSpec
@@ -140,7 +141,9 @@ export const ConceptGraphView: React.FC<ConceptGraphViewProps> = ({ spec }) => {
       <div>
         <h3 style={{ margin: 0, fontSize: '16px', color: '#f3f4f6' }}>{spec.title}</h3>
         {spec.subtitle && (
-          <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9ca3af' }}>{spec.subtitle}</p>
+          <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9ca3af' }}>
+            <MathText text={spec.subtitle} />
+          </p>
         )}
       </div>
 
@@ -194,7 +197,7 @@ export const ConceptGraphView: React.FC<ConceptGraphViewProps> = ({ spec }) => {
             </span>
           </div>
           <div style={{ fontSize: '12.5px', color: '#d1d5db', lineHeight: 1.55 }}>
-            {activeNode.detail}
+            <MathText text={activeNode.detail} />
           </div>
           {renderedFormula && (
             <div
@@ -227,7 +230,7 @@ export const ConceptGraphView: React.FC<ConceptGraphViewProps> = ({ spec }) => {
         >
           <Lightbulb size={15} style={{ color: '#f59e0b', flexShrink: 0, marginTop: '2px' }} />
           <div>
-            <strong>Gợi ý khám phá:</strong> {spec.poeChallenge}
+            <strong>Gợi ý khám phá:</strong> <MathText text={spec.poeChallenge} />
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Play, Pause, SkipBack, SkipForward, ChevronLeft, ChevronRight, Lightbulb } from 'lucide-react'
 import type { AlgoStepperSpec } from '@shared/visual-spec'
+import { MathText } from './MathText'
 
 interface AlgoStepperViewProps {
   spec: AlgoStepperSpec
@@ -35,6 +36,15 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
   const pointerEntries = step?.pointers ? Object.entries(step.pointers) : []
   const metricEntries = step?.metrics ? Object.entries(step.metrics) : []
   const highlightSet = new Set(step?.highlightIndices ?? [])
+  const hasAnyPivot = spec.steps.some((s) => Boolean(s.pivotCell))
+  const pivotRow = step?.pivotCell?.[0]
+  const resolvedTargetRow =
+    step?.targetRow ??
+    (step?.highlightRow !== undefined && step.highlightRow !== pivotRow
+      ? step.highlightRow
+      : undefined)
+  const resolvedPivotRow =
+    pivotRow ?? (step?.targetRow !== undefined ? step.highlightRow : undefined)
 
   return (
     <div
@@ -56,7 +66,9 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
           {spec.title}
         </h3>
         {spec.subtitle && (
-          <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#9ca3af' }}>{spec.subtitle}</p>
+          <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#9ca3af' }}>
+            <MathText text={spec.subtitle} />
+          </p>
         )}
       </div>
 
@@ -191,7 +203,9 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
             gap: '12px'
           }}
         >
-          <div style={{ fontSize: '13px', fontWeight: 600, color: '#f59e0b' }}>{step.label}</div>
+          <div style={{ fontSize: '13px', fontWeight: 600, color: '#f59e0b' }}>
+            <MathText text={step.label} />
+          </div>
 
           {/* Matrix View (Gauss-Jordan / Cholesky / Jacobi / Linear Systems) */}
           {step.matrix && step.matrix.length > 0 && (
@@ -209,8 +223,8 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
                 <table style={{ borderCollapse: 'separate', borderSpacing: '6px 5px' }}>
                   <tbody>
                     {step.matrix.map((row, rIdx) => {
-                      const isPivotRow = step.highlightRow === rIdx
-                      const isTargetRow = step.targetRow === rIdx
+                      const isPivotRow = resolvedPivotRow === rIdx
+                      const isTargetRow = resolvedTargetRow === rIdx
                       const augCols = step.augmentedCols ?? 0
                       const splitAt = augCols > 0 ? row.length - augCols : -1
                       return (
@@ -282,12 +296,16 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
                   color: '#9ca3af'
                 }}
               >
-                <span>
-                  <span style={{ color: '#10b981' }}>■</span> Phần tử trụ (Pivot)
-                </span>
-                <span>
-                  <span style={{ color: '#60a5fa' }}>■</span> Hàng trụ
-                </span>
+                {hasAnyPivot && (
+                  <>
+                    <span>
+                      <span style={{ color: '#10b981' }}>■</span> Phần tử trụ (Pivot)
+                    </span>
+                    <span>
+                      <span style={{ color: '#60a5fa' }}>■</span> Hàng trụ
+                    </span>
+                  </>
+                )}
                 <span>
                   <span style={{ color: '#fbbf24' }}>■</span> Hàng đang biến đổi
                 </span>
@@ -370,7 +388,7 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
               color: '#d1fae5'
             }}
           >
-            {step.explanation}
+            <MathText text={step.explanation} />
           </div>
 
           {/* Live Metrics / Invariants */}
@@ -389,7 +407,7 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
                 >
                   <span style={{ color: '#9ca3af' }}>{k}: </span>
                   <strong style={{ color: '#e5e7eb', fontFamily: 'Consolas, monospace' }}>
-                    {fmtNum(v)}
+                    <MathText text={fmtNum(v)} />
                   </strong>
                 </div>
               ))}
@@ -441,7 +459,9 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
                     <span style={{ color: '#6b7280', minWidth: '18px', textAlign: 'right' }}>
                       {idx + 1}
                     </span>
-                    <span>{line}</span>
+                    <span>
+                      <MathText text={line} />
+                    </span>
                   </div>
                 )
               })}
@@ -467,7 +487,7 @@ export const AlgoStepperView: React.FC<AlgoStepperViewProps> = ({ spec }) => {
         >
           <Lightbulb size={16} style={{ color: '#f59e0b', flexShrink: 0, marginTop: '2px' }} />
           <div>
-            <strong>Thử thách Dự đoán – Quan sát:</strong> {spec.poeChallenge}
+            <strong>Thử thách Dự đoán – Quan sát:</strong> <MathText text={spec.poeChallenge} />
           </div>
         </div>
       )}

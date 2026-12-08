@@ -1,7 +1,9 @@
 import React, { useRef, useEffect, useState, forwardRef, useImperativeHandle } from 'react'
-import { Send, Square, GraduationCap, MessageSquare, Sparkles } from 'lucide-react'
+import { Send, Square, GraduationCap, MessageSquare, Sparkles, X, Image as ImageIcon } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useSideQuestionStore } from '../../stores/sideQuestionStore'
+import { formatQuotedMessage } from '../sideq/anchor-utils'
 import { FOCUS_CHAT_EVENT } from '../../hooks/useGlobalShortcuts'
 
 export interface ChatInputHandle {
@@ -22,6 +24,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
   const depth = useChatStore((s) => s.depth)
   const setDepth = useChatStore((s) => s.setDepth)
   const workspace = useWorkspaceStore((s) => s.workspace)
+  const pendingQuote = useSideQuestionStore((s) => s.pendingQuote)
+  const clearPendingQuote = useSideQuestionStore((s) => s.clearPendingQuote)
+  const sendSnapshot = useChatStore((s) => s.sendSnapshot)
 
   useImperativeHandle(ref, () => ({
     setText: (val: string) => {
@@ -32,10 +37,25 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
 
   const submitCurrent = (): void => {
     const trimmed = value.trim()
-    if (!isStreaming && trimmed) {
+    if (isStreaming) return
+    if (pendingQuote?.kind === 'pdf-image') {
+      const q = trimmed || 'Giải thích nội dung trong vùng ảnh trích dẫn này.'
       setValue('')
-      onSend(trimmed)
+      const quote = pendingQuote
+      clearPendingQuote()
+      void sendSnapshot(quote.imageBase64, 'custom', q)
+      return
     }
+    if (!trimmed) return
+    if (pendingQuote && (pendingQuote.kind === 'chat' || pendingQuote.kind === 'pdf-text')) {
+      const composed = formatQuotedMessage(pendingQuote, trimmed)
+      setValue('')
+      clearPendingQuote()
+      onSend(composed)
+      return
+    }
+    setValue('')
+    onSend(trimmed)
   }
 
   // Tự động điều chỉnh chiều cao textarea theo nội dung
@@ -206,6 +226,80 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
         </div>
       </div>
 
+      {pendingQuote && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            padding: '6px 9px',
+            background: 'var(--bg)',
+            border: '1px solid var(--border)',
+            borderLeft: '3px solid var(--accent)',
+            borderRadius: '6px',
+            fontSize: '11.5px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+            {pendingQuote.kind === 'pdf-image' && pendingQuote.thumbBase64 ? (
+              <img
+                src={pendingQuote.thumbBase64}
+                alt="Ảnh quote"
+                style={{
+                  width: '38px',
+                  height: '28px',
+                  objectFit: 'cover',
+                  borderRadius: '4px',
+                  border: '1px solid var(--border)',
+                  background: '#ffffff',
+                  flexShrink: 0
+                }}
+              />
+            ) : pendingQuote.kind === 'pdf-image' ? (
+              <ImageIcon size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            ) : null}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--accent)' }}>
+                {pendingQuote.kind === 'pdf-image'
+                  ? `Quote ảnh · ${pendingQuote.fileName} (Trang ${pendingQuote.page})`
+                  : pendingQuote.kind === 'pdf-text'
+                    ? `Quote PDF · ${pendingQuote.fileName} (Trang ${pendingQuote.page})`
+                    : 'Quote từ Chat chính'}
+              </div>
+              {pendingQuote.kind !== 'pdf-image' && (
+                <div
+                  style={{
+                    color: 'var(--text-muted)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                  }}
+                >
+                  “{pendingQuote.text}”
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={clearPendingQuote}
+            title="Bỏ trích dẫn"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+              padding: '2px',
+              display: 'flex',
+              flexShrink: 0
+            }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       <div
         style={{
           display: 'flex',
@@ -269,7 +363,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
           <button
             type="button"
             title="Gửi câu hỏi"
-            disabled={disabled || !value.trim()}
+            disabled={disabled || (!value.trim() && pendingQuote?.kind !== 'pdf-image')}
             onClick={submitCurrent}
             style={{
               display: 'flex',
@@ -278,11 +372,20 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
               width: '28px',
               height: '28px',
               borderRadius: '4px',
-              background: value.trim() && !disabled ? 'var(--accent)' : 'transparent',
-              color: value.trim() && !disabled ? '#ffffff' : 'var(--text-muted)',
+              background:
+                (value.trim() || pendingQuote?.kind === 'pdf-image') && !disabled
+                  ? 'var(--accent)'
+                  : 'transparent',
+              color:
+                (value.trim() || pendingQuote?.kind === 'pdf-image') && !disabled
+                  ? '#ffffff'
+                  : 'var(--text-muted)',
               border: 'none',
-              cursor: value.trim() && !disabled ? 'pointer' : 'default',
-              opacity: value.trim() && !disabled ? 1 : 0.4,
+              cursor:
+                (value.trim() || pendingQuote?.kind === 'pdf-image') && !disabled
+                  ? 'pointer'
+                  : 'default',
+              opacity: (value.trim() || pendingQuote?.kind === 'pdf-image') && !disabled ? 1 : 0.4,
               flexShrink: 0,
               transition: 'background 0.15s ease'
             }}

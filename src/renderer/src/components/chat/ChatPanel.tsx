@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useCallback } from 'react'
-import { Plus, Trash2, MessageSquare, Bot } from 'lucide-react'
+import { Plus, Trash2, MessageSquare, Bot, HelpCircle } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useSideQuestionStore, toAnchorBoxRect } from '../../stores/sideQuestionStore'
+import { countOccurrencesBeforeRange, getCleanSelectionText } from '../sideq/anchor-utils'
 import { ChatMessage } from './ChatMessage'
 import { ChatInput, type ChatInputHandle } from './ChatInput'
 import { QuickChips } from './QuickChips'
@@ -25,6 +27,8 @@ export const ChatPanel: React.FC = () => {
   const selectSession = useChatStore((s) => s.selectSession)
   const deleteSession = useChatStore((s) => s.deleteSession)
   const send = useChatStore((s) => s.send)
+  const sideThreads = useSideQuestionStore((s) => s.threads)
+  const openZoomDrawer = useSideQuestionStore((s) => s.openZoomDrawer)
 
   // Tải danh sách phiên chat khi mở workspace
   useEffect(() => {
@@ -58,6 +62,39 @@ export const ChatPanel: React.FC = () => {
   const handleSelectChip = useCallback((chip: string): void => {
     inputRef.current?.setText(chip)
   }, [])
+
+  const handleChatMouseUp = useCallback(() => {
+    setTimeout(() => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed) return
+      const range = sel.getRangeAt(0)
+      const quoteText = getCleanSelectionText(range) || sel.toString().replace(/\s+/g, ' ').trim()
+      if (quoteText.length < 2) return
+      const startEl =
+        range.startContainer.nodeType === 1
+          ? (range.startContainer as HTMLElement)
+          : range.startContainer.parentElement
+      const msgEl = startEl?.closest<HTMLElement>('[data-chat-msg-id]')
+      if (!msgEl || !scrollRef.current?.contains(msgEl)) return
+
+      const messageId = msgEl.getAttribute('data-chat-msg-id') || ''
+      if (!messageId) return
+
+      const selRect = range.getBoundingClientRect()
+      const occurrence = countOccurrencesBeforeRange(msgEl, range, quoteText)
+      useSideQuestionStore.getState().setSelectionDraft({
+        anchor: {
+          kind: 'chat',
+          sessionId: activeSessionId || 'default',
+          messageId,
+          quoteText,
+          occurrence
+        },
+        quoteText,
+        rect: toAnchorBoxRect(selRect)
+      })
+    }, 10)
+  }, [activeSessionId])
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
 
@@ -122,6 +159,44 @@ export const ChatPanel: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           <button
             type="button"
+            title="Mở Side Question độc lập (giống Antigravity — không làm loãng chat chính)"
+            disabled={!workspace}
+            onClick={() => openZoomDrawer(sideThreads[0]?.id ?? null)}
+            style={{
+              background: sideThreads.length > 0 ? 'rgba(59, 130, 246, 0.14)' : 'transparent',
+              border: '1px solid var(--border)',
+              color: sideThreads.length > 0 ? '#93c5fd' : 'var(--text-muted)',
+              cursor: workspace ? 'pointer' : 'default',
+              padding: '3px 7px',
+              borderRadius: '5px',
+              fontSize: '11px',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              opacity: workspace ? 1 : 0.4
+            }}
+          >
+            <HelpCircle size={12} />
+            <span>Side Question</span>
+            {sideThreads.length > 0 && (
+              <span
+                style={{
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  borderRadius: '999px',
+                  padding: '0 5px',
+                  fontSize: '10px',
+                  lineHeight: 1.4
+                }}
+              >
+                {sideThreads.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             title="Tạo cuộc trò chuyện mới"
             disabled={!workspace}
             onClick={() => {
@@ -181,6 +256,7 @@ export const ChatPanel: React.FC = () => {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
+        onMouseUp={handleChatMouseUp}
         style={{
           flex: 1,
           overflowY: 'auto',

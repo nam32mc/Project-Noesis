@@ -14,9 +14,14 @@ import {
 import { ipc } from '../../lib/ipc'
 import { PdfPage } from './PdfPage'
 import { BBoxOverlay } from './BBoxOverlay'
+import { PdfSideQuestionOverlay } from './PdfSideQuestionOverlay'
 import { SelectionPopup } from './SelectionPopup'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useChatStore } from '../../stores/chatStore'
+import { useSideQuestionStore, toAnchorBoxRect } from '../../stores/sideQuestionStore'
+import { normalizeClientRects } from '../sideq/anchor-utils'
+import { makeThumb } from '../../lib/crop'
+import { FOCUS_CHAT_EVENT } from '../../hooks/useGlobalShortcuts'
 import type { Rect } from '@shared/types'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
@@ -45,7 +50,9 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
     pages: { page: number; rects: Rect[] }[]
   } | null>(null)
   const [snipMode, setSnipMode] = useState<boolean>(false)
-  const [capture, setCapture] = useState<string | null>(null)
+  const [capture, setCapture] = useState<{ dataUrl: string; page: number; rect: Rect } | null>(
+    null
+  )
   const hasLoadedRef = useRef<boolean>(false)
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -246,6 +253,48 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
       scrollEl.removeEventListener('scroll', handleScroll)
     }
   }, [doc, currentPage])
+
+  const handleTextMouseUp = useCallback(() => {
+    if (snipMode) return
+    setTimeout(() => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed) return
+      const quoteText = sel.toString().replace(/\s+/g, ' ').trim()
+      if (quoteText.length < 2) return
+
+      const range = sel.getRangeAt(0)
+      const startEl =
+        range.startContainer.nodeType === 1
+          ? (range.startContainer as HTMLElement)
+          : range.startContainer.parentElement
+      const pageEl = startEl?.closest<HTMLElement>('.pdf-page')
+      if (!pageEl || !scrollRef.current?.contains(pageEl)) return
+
+      const pageNum = parseInt(pageEl.getAttribute('data-page') || '0', 10)
+      if (!pageNum) return
+
+      const pageRect = pageEl.getBoundingClientRect()
+      const rects = normalizeClientRects(Array.from(range.getClientRects()), pageRect)
+      if (rects.length === 0) return
+
+      const wsState = useWorkspaceStore.getState()
+      const fileName = wsState.files.find((f) => f.id === fileId)?.name || 'PDF'
+      const selRect = range.getBoundingClientRect()
+
+      useSideQuestionStore.getState().setSelectionDraft({
+        anchor: {
+          kind: 'pdf-text',
+          fileId,
+          fileName,
+          page: pageNum,
+          quoteText,
+          rects
+        },
+        quoteText,
+        rect: toAnchorBoxRect(selRect)
+      })
+    }, 10)
+  }, [fileId, snipMode])
 
   if (loading) {
     return (
@@ -530,6 +579,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
       <div
         ref={scrollRef}
         className="pdf-scroll"
+        onMouseUp={handleTextMouseUp}
         style={{
           flex: 1,
           overflow: 'auto',
@@ -558,8 +608,8 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
                 snipMode
                   ? {
                       active: true,
-                      onCapture: (dataUrl: string) => {
-                        setCapture(dataUrl)
+                      onCapture: (dataUrl: string, normRect: Rect) => {
+                        setCapture({ dataUrl, page: pageNum, rect: normRect })
                       }
                     }
                   : undefined
@@ -568,6 +618,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
               {pageHighlight && pageHighlight.rects.length > 0 && (
                 <BBoxOverlay rects={pageHighlight.rects} nonce={highlight!.nonce} />
               )}
+              <PdfSideQuestionOverlay fileId={fileId} pageNum={pageNum} />
             </PdfPage>
           )
         })}
@@ -576,13 +627,65 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ fileId, active }) => {
       {/* Popup hành động với ảnh vừa cắt */}
       {capture && (
         <SelectionPopup
-          capture={capture}
+          capture={capture.dataUrl}
           onClose={() => setCapture(null)}
           onAction={async (action, question) => {
             try {
-              await useChatStore.getState().sendSnapshot(capture, action, question)
+              await useChatStore.getState().sendSnapshot(capture.dataUrl, action, question)
             } catch (err) {
               console.error('Failed to send snapshot:', err)
+            }
+            setCapture(null)
+            setSnipMode(false)
+          }}
+          onQuoteToChat={async () => {
+            const wsState = useWorkspaceStore.getState()
+            const fileName = wsState.files.find((f) => f.id === fileId)?.name || 'PDF'
+            let thumbBase64: string | undefined
+            try {
+              thumbBase64 = await makeThumb(capture.dataUrl)
+            } catch {
+              // ignore thumb error
+            }
+            useSideQuestionStore.getState().setPendingQuote({
+              kind: 'pdf-image',
+              fileId,
+              fileName,
+              page: capture.page,
+              imageBase64: capture.dataUrl,
+              thumbBase64,
+              rect: capture.rect
+            })
+            setCapture(null)
+            setSnipMode(false)
+            window.dispatchEvent(new CustomEvent(FOCUS_CHAT_EVENT))
+          }}
+          onSideQuestion={async (question) => {
+            const wsState = useWorkspaceStore.getState()
+            if (!wsState.workspace) return
+            const fileName = wsState.files.find((f) => f.id === fileId)?.name || 'PDF'
+            let thumbBase64: string | undefined
+            try {
+              thumbBase64 = await makeThumb(capture.dataUrl)
+            } catch {
+              // ignore thumb error
+            }
+            try {
+              await useSideQuestionStore.getState().createThread(
+                wsState.workspace.id,
+                {
+                  kind: 'pdf-image',
+                  fileId,
+                  fileName,
+                  page: capture.page,
+                  rect: capture.rect,
+                  thumbBase64
+                },
+                question,
+                capture.dataUrl
+              )
+            } catch (err) {
+              console.error('Failed to create image side question:', err)
             }
             setCapture(null)
             setSnipMode(false)

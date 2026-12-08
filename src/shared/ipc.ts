@@ -13,7 +13,10 @@ import type {
   ActiveViewerContext,
   ChatEvent,
   IndexProgress,
-  VisualLesson
+  VisualLesson,
+  SideQuestionAnchor,
+  SideQuestionThread,
+  SideQuestionEvent
 } from './types'
 
 export interface IpcInvokeMap {
@@ -116,6 +119,20 @@ export interface IpcInvokeMap {
     res: { requestId: string }
   }
 
+  // side questions
+  'sideq:list': { req: { workspaceId: string }; res: SideQuestionThread[] }
+  'sideq:create': {
+    req: {
+      workspaceId: string
+      anchor: SideQuestionAnchor
+      question: string
+      imageBase64?: string
+    }
+    res: SideQuestionThread
+  }
+  'sideq:reply': { req: { threadId: string; question: string }; res: { ok: true } }
+  'sideq:delete': { req: { threadId: string }; res: void }
+
   // quiz
   'quiz:generate': {
     req: {
@@ -145,6 +162,7 @@ export interface IpcInvokeMap {
 
 export interface IpcEventMap {
   'chat:event': ChatEvent
+  'sideq:event': SideQuestionEvent
   'index:progress': IndexProgress
   'eval:progress': { done: number; total: number; message: string }
 }
@@ -181,6 +199,10 @@ export const INVOKE_CHANNELS = [
   'lesson:saveHtml',
   'lesson:fixHtml',
   'snapshot:ask',
+  'sideq:list',
+  'sideq:create',
+  'sideq:reply',
+  'sideq:delete',
   'quiz:generate',
   'quiz:get',
   'quiz:submit',
@@ -190,6 +212,7 @@ export const INVOKE_CHANNELS = [
 
 export const EVENT_CHANNELS = [
   'chat:event',
+  'sideq:event',
   'index:progress',
   'eval:progress'
 ] as const satisfies readonly (keyof IpcEventMap)[]

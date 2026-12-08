@@ -161,3 +161,59 @@ export type ChatEvent =
   | { requestId: string; type: 'token'; text: string }
   | { requestId: string; type: 'done'; messageId: string; finalText: string }
   | { requestId: string; type: 'error'; error: AppError }
+
+export type PendingQuote =
+  | { kind: 'chat'; messageId: string; text: string }
+  | { kind: 'pdf-text'; fileId: string; fileName: string; page: number; text: string }
+  | {
+      kind: 'pdf-image'
+      fileId: string
+      fileName: string
+      page: number
+      imageBase64: string
+      thumbBase64?: string
+      rect: Rect
+    }
+
+export type SideQuestionAnchor =
+  | { kind: 'standalone'; fileId?: string; fileName?: string; page?: number }
+  | { kind: 'chat'; sessionId: string; messageId: string; quoteText: string; occurrence: number }
+  | {
+      kind: 'pdf-text'
+      fileId: string
+      fileName: string
+      page: number
+      quoteText: string
+      rects: Rect[]
+    }
+  | {
+      kind: 'pdf-image'
+      fileId: string
+      fileName: string
+      page: number
+      rect: Rect
+      thumbBase64?: string
+    }
+
+export interface SideQuestionMessage {
+  id: string
+  threadId: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: number
+}
+
+export interface SideQuestionThread {
+  id: string
+  workspaceId: string
+  anchor: SideQuestionAnchor
+  messages: SideQuestionMessage[]
+  status: 'loading' | 'done' | 'error'
+  createdAt: number
+  updatedAt: number
+}
+
+export type SideQuestionEvent =
+  | { threadId: string; type: 'token'; text: string }
+  | { threadId: string; type: 'done'; message: SideQuestionMessage }
+  | { threadId: string; type: 'error'; error: AppError }

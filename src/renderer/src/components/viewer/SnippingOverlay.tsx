@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react'
+import type { Rect } from '@shared/types'
 import { cropCanvas } from '../../lib/crop'
 
 interface Props {
   active: boolean
   getCanvas: () => HTMLCanvasElement | null
-  onCapture: (dataUrl: string) => void
+  onCapture: (dataUrl: string, normRect: Rect) => void
 }
 
 export function SnippingOverlay({
@@ -55,8 +56,14 @@ export function SnippingOverlay({
         if (!ref.current) return
         const box = ref.current.getBoundingClientRect()
         const c = getCanvas()
-        if (rect && c && rect.w >= 20 && rect.h >= 20) {
-          onCapture(cropCanvas(c, rect, box.width, box.height))
+        if (rect && c && rect.w >= 20 && rect.h >= 20 && box.width > 0 && box.height > 0) {
+          const normRect: Rect = {
+            x: rect.x / box.width,
+            y: rect.y / box.height,
+            w: rect.w / box.width,
+            h: rect.h / box.height
+          }
+          onCapture(cropCanvas(c, rect, box.width, box.height), normRect)
         }
         setDrag(null)
       }}

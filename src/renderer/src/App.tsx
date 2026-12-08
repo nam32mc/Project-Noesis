@@ -8,10 +8,14 @@ import { useUiStore } from './stores/uiStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { useChatStore } from './stores/chatStore'
+import { useSideQuestionStore } from './stores/sideQuestionStore'
 import { DocumentViewer } from './components/viewer/DocumentViewer'
 import { QuizPanel } from './components/quiz/QuizPanel'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { ToastContainer } from './components/common/ToastContainer'
+import { SelectionActionBar } from './components/sideq/SelectionActionBar'
+import { SideQuestionPopover } from './components/sideq/SideQuestionPopover'
+import { SideQuestionDrawer } from './components/sideq/SideQuestionDrawer'
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 
 export const App: React.FC = () => {
@@ -20,8 +24,11 @@ export const App: React.FC = () => {
   const addToast = useUiStore((s) => s.addToast)
   const loadSettings = useSettingsStore((s) => s.loadSettings)
   const loadInitial = useWorkspaceStore((s) => s.loadInitial)
+  const workspace = useWorkspaceStore((s) => s.workspace)
   const setIndexProgress = useWorkspaceStore((s) => s.setIndexProgress)
   const handleChatEvent = useChatStore((s) => s.handleEvent)
+  const handleSideQEvent = useSideQuestionStore((s) => s.handleEvent)
+  const loadSideThreads = useSideQuestionStore((s) => s.loadThreads)
 
   useGlobalShortcuts()
 
@@ -45,11 +52,25 @@ export const App: React.FC = () => {
       }
     })
 
+    const unsubSideQ = window.noesis.on('sideq:event', (ev) => {
+      handleSideQEvent(ev)
+      if (ev.type === 'error') {
+        addToast('error', ev.error.message || 'Lỗi xử lý Side Question')
+      }
+    })
+
     return () => {
       unsubIndex()
       unsubChat()
+      unsubSideQ()
     }
-  }, [loadSettings, loadInitial, setIndexProgress, handleChatEvent, addToast])
+  }, [loadSettings, loadInitial, setIndexProgress, handleChatEvent, handleSideQEvent, addToast])
+
+  useEffect(() => {
+    if (workspace) {
+      void loadSideThreads(workspace.id)
+    }
+  }, [workspace, loadSideThreads])
 
   return (
     <div className="app">
@@ -79,6 +100,9 @@ export const App: React.FC = () => {
         </PanelGroup>
       </div>
       <StatusBar />
+      <SelectionActionBar />
+      <SideQuestionPopover />
+      <SideQuestionDrawer />
     </div>
   )
 }

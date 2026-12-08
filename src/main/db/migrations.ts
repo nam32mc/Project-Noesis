@@ -124,6 +124,30 @@ export const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_visual_lessons_created ON visual_lessons(created_at DESC);
+  `,
+  // Migration 3: Lưu bền Side Questions (standalone, neo trên Chat, neo trên PDF text/image)
+  `
+  CREATE TABLE IF NOT EXISTS side_questions (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    anchor_kind TEXT NOT NULL,
+    target_id TEXT,
+    page INTEGER,
+    anchor_json TEXT NOT NULL,
+    image_base64 TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_sideq_workspace ON side_questions(workspace_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS side_question_messages (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL REFERENCES side_questions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_sideq_msg_thread ON side_question_messages(thread_id, created_at ASC);
   `
 ]
 

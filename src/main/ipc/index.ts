@@ -8,6 +8,7 @@ import { registerSnapshotIpc } from './snapshot'
 import { registerQuizIpc } from './quiz'
 import { registerEvalIpc } from './eval'
 import { registerLessonIpc } from './lesson'
+import { registerSideQuestionIpc } from './side-question'
 
 export function registerAllIpc(): void {
   registerWindowIpc()
@@ -20,4 +21,5 @@ export function registerAllIpc(): void {
   registerQuizIpc()
   registerEvalIpc()
   registerLessonIpc()
+  registerSideQuestionIpc()
 }

@@ -1,9 +1,194 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import { Bot, Copy, Check, Eye, GraduationCap, Sparkles } from 'lucide-react'
-import type { ChatMessage as ChatMessageType, SourceRef } from '@shared/types'
+import type { ChatMessage as ChatMessageType, SideQuestionThread, SourceRef } from '@shared/types'
 import { MarkdownView } from './MarkdownView'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useSideQuestionStore, toAnchorBoxRect } from '../../stores/sideQuestionStore'
+import { measureChatQuoteRects, type PixelRect } from '../sideq/anchor-utils'
+
+interface ChatOverlayProps {
+  containerRef: React.RefObject<HTMLDivElement | null>
+  contentKey: string
+  threads: SideQuestionThread[]
+  activeThreadId: string | null
+  onOpen: (threadId: string, rect: ReturnType<typeof toAnchorBoxRect>) => void
+}
+
+const ChatSideQuestionOverlay: React.FC<ChatOverlayProps> = ({
+  containerRef,
+  contentKey,
+  threads,
+  activeThreadId,
+  onOpen
+}) => {
+  const [measured, setMeasured] = useState<{
+    rectsById: Record<string, PixelRect[]>
+    containerWidth: number
+  }>({ rectsById: {}, containerWidth: 400 })
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || threads.length === 0) return
+
+    let rafId = 0
+    const measure = (): void => {
+      cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        const next: Record<string, PixelRect[]> = {}
+        for (const t of threads) {
+          if (t.anchor.kind !== 'chat') continue
+          next[t.id] = measureChatQuoteRects(el, t.anchor.quoteText, t.anchor.occurrence)
+        }
+        setMeasured({
+          rectsById: next,
+          containerWidth: el.clientWidth || 400
+        })
+      })
+    }
+
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => {
+      cancelAnimationFrame(rafId)
+      ro.disconnect()
+    }
+  }, [containerRef, threads, contentKey])
+
+  if (threads.length === 0) return null
+
+  const fallbackThreads = threads.filter((t) => (measured.rectsById[t.id] ?? []).length === 0)
+
+  return (
+    <div data-sideq-overlay="true">
+      {threads.map((t) => {
+        if (t.anchor.kind !== 'chat') return null
+        const rects = measured.rectsById[t.id] ?? []
+        if (rects.length === 0) return null
+
+        const lastRect = rects[rects.length - 1]
+        const isLoading = t.status === 'loading'
+        const isError = t.status === 'error'
+        const isOpen = activeThreadId === t.id
+        const badgeLeft = Math.min(
+          lastRect.left + lastRect.width + 2,
+          Math.max(18, measured.containerWidth - 22)
+        )
+        const badgeTop = Math.max(2, lastRect.top - 7)
+
+        return (
+          <React.Fragment key={t.id}>
+            {rects.map((r, idx) => (
+              <div
+                key={`${t.id}-r-${idx}`}
+                style={{
+                  position: 'absolute',
+                  left: `${r.left}px`,
+                  top: `${r.top}px`,
+                  width: `${r.width}px`,
+                  height: `${r.height}px`,
+                  background: isLoading
+                    ? 'rgba(59, 130, 246, 0.18)'
+                    : 'rgba(245, 158, 11, 0.2)',
+                  borderBottom: isLoading
+                    ? '1.5px solid rgba(96, 165, 250, 0.85)'
+                    : '1.5px solid rgba(245, 158, 11, 0.9)',
+                  borderRadius: '3px',
+                  pointerEvents: 'none',
+                  zIndex: 1
+                }}
+              />
+            ))}
+
+            <button
+              type="button"
+              data-sideq-badge={t.id}
+              className={isLoading ? 'sideq-dot-pulse' : undefined}
+              title={`Side Question cho: "${t.anchor.quoteText}"`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpen(t.id, toAnchorBoxRect(e.currentTarget.getBoundingClientRect()))
+              }}
+              style={{
+                position: 'absolute',
+                left: `${badgeLeft}px`,
+                top: `${badgeTop}px`,
+                transform: 'translateX(-35%)',
+                zIndex: 6,
+                padding: '0px 6px',
+                borderRadius: '999px',
+                border: isOpen ? '1.5px solid #ffffff' : '1px solid rgba(0, 0, 0, 0.35)',
+                background: isLoading ? '#2563eb' : isError ? '#dc2626' : '#f59e0b',
+                color: isLoading || isError ? '#ffffff' : '#111827',
+                fontSize: '10px',
+                fontWeight: 800,
+                lineHeight: 1.35,
+                letterSpacing: '0.4px',
+                cursor: 'pointer',
+                pointerEvents: 'auto',
+                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.4)'
+              }}
+            >
+              •••
+            </button>
+          </React.Fragment>
+        )
+      })}
+
+      {fallbackThreads.length > 0 && (
+        <div
+          style={{
+            marginTop: '8px',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '6px',
+            alignItems: 'center'
+          }}
+        >
+          {fallbackThreads.map((t) => {
+            if (t.anchor.kind !== 'chat') return null
+            const isLoading = t.status === 'loading'
+            const isOpen = activeThreadId === t.id
+            const shortQuote =
+              t.anchor.quoteText.length > 34
+                ? `${t.anchor.quoteText.slice(0, 34)}…`
+                : t.anchor.quoteText
+            return (
+              <button
+                key={t.id}
+                type="button"
+                data-sideq-badge={t.id}
+                className={isLoading ? 'sideq-dot-pulse' : undefined}
+                title={`Side Question cho: "${t.anchor.quoteText}"`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpen(t.id, toAnchorBoxRect(e.currentTarget.getBoundingClientRect()))
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  border: isOpen ? '1.5px solid #ffffff' : '1px solid rgba(245, 158, 11, 0.45)',
+                  background: isLoading ? 'rgba(37, 99, 235, 0.25)' : 'rgba(245, 158, 11, 0.16)',
+                  color: isLoading ? '#93c5fd' : '#fbbf24',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <span>•••</span>
+                <span style={{ fontWeight: 400, opacity: 0.9 }}>“{shortQuote}”</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
 
 interface ChatMessageProps {
   message: ChatMessageType
@@ -13,9 +198,18 @@ interface ChatMessageProps {
 const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
   const [copied, setCopied] = useState(false)
   const [viewingImage, setViewingImage] = useState(false)
+  const bubbleRef = useRef<HTMLDivElement>(null)
   const isStreaming = useChatStore((s) => s.isStreaming)
   const send = useChatStore((s) => s.send)
   const jumpToSource = useWorkspaceStore((s) => s.jumpToSource)
+  const allSideThreads = useSideQuestionStore((s) => s.threads)
+  const openPopover = useSideQuestionStore((s) => s.openPopover)
+  const activePopover = useSideQuestionStore((s) => s.activePopover)
+
+  const anchoredThreads = useMemo(
+    () => allSideThreads.filter((t) => t.anchor.kind === 'chat' && t.anchor.messageId === message.id),
+    [allSideThreads, message.id]
+  )
 
   const isUser = message.role === 'user'
 
@@ -61,7 +255,10 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
           }}
         >
           <div
+            ref={bubbleRef}
+            data-chat-msg-id={message.id}
             style={{
+              position: 'relative',
               maxWidth: '85%',
               background: 'var(--accent)',
               color: '#ffffff',
@@ -92,6 +289,13 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
               </div>
             )}
             {message.content}
+            <ChatSideQuestionOverlay
+              containerRef={bubbleRef}
+              contentKey={message.content}
+              threads={anchoredThreads}
+              activeThreadId={activePopover?.threadId ?? null}
+              onOpen={openPopover}
+            />
           </div>
         </div>
 
@@ -163,7 +367,10 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
         }}
       >
         <div
+          ref={bubbleRef}
+          data-chat-msg-id={message.id}
           style={{
+            position: 'relative',
             background: 'var(--bg-card)',
             border: '1px solid var(--border)',
             borderRadius: '2px 12px 12px 12px',
@@ -172,7 +379,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
           }}
         >
           {message.mode === 'socratic' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '8px' }}>
+            <div data-sideq-ignore="true" style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '8px' }}>
               <span
                 style={{
                   fontSize: '10px',
@@ -193,7 +400,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
           )}
 
           {message.mode === 'visual' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '8px' }}>
+            <div data-sideq-ignore="true" style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '8px' }}>
               <span
                 style={{
                   fontSize: '10px',
@@ -215,9 +422,18 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
 
           <MarkdownView content={message.content} sources={message.sources} />
 
+          <ChatSideQuestionOverlay
+            containerRef={bubbleRef}
+            contentKey={message.content}
+            threads={anchoredThreads}
+            activeThreadId={activePopover?.threadId ?? null}
+            onOpen={openPopover}
+          />
+
           {/* Trích dẫn tài liệu (Sources) */}
           {displaySources.length > 0 && (
             <div
+              data-sideq-ignore="true"
               style={{
                 marginTop: '12px',
                 paddingTop: '8px',
@@ -291,7 +507,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({ message, isLast }) => {
 
           {/* Nút xem đáp án đầy đủ khi ở chế độ Socratic (hiện ở tin cuối cùng) */}
           {message.mode === 'socratic' && !isStreaming && isLast && (
-            <div style={{ marginTop: '10px' }}>
+            <div data-sideq-ignore="true" style={{ marginTop: '10px' }}>
               <button
                 type="button"
                 onClick={() => void send('Hãy cho tôi đáp án đầy đủ cho câu hỏi trên.', true)}

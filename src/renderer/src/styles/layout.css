@@ -120,3 +120,50 @@
 .markdown-content th {
   background: var(--bg-hover);
 }
+
+/* PDF.js TextLayer để bôi đen chữ trên PDF khớp chính xác theo --scale-factor */
+.pdf-page .textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0.25;
+  line-height: 1;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  user-select: text;
+}
+
+.pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-page .textLayer ::selection {
+  background: rgba(59, 130, 246, 0.75);
+}
+
+.pdf-page .textLayer br::selection {
+  background: transparent;
+}
+
+@keyframes sideqPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.sideq-dot-pulse {
+  animation: sideqPulse 1.15s ease-in-out infinite;
+}

@@ -1,13 +1,21 @@
 import React, { useState } from 'react'
-import { Sparkles, Code, HelpCircle, Send, X } from 'lucide-react'
+import { Sparkles, Code, HelpCircle, Send, X, MessageSquareQuote, MessageCircleQuestion } from 'lucide-react'
 
 interface SelectionPopupProps {
   capture: string
   onClose: () => void
   onAction: (action: 'explain' | 'latex' | 'quiz' | 'custom', question?: string) => void
+  onQuoteToChat?: () => void
+  onSideQuestion?: (question: string) => void
 }
 
-export const SelectionPopup: React.FC<SelectionPopupProps> = ({ capture, onClose, onAction }) => {
+export const SelectionPopup: React.FC<SelectionPopupProps> = ({
+  capture,
+  onClose,
+  onAction,
+  onQuoteToChat,
+  onSideQuestion
+}) => {
   const [customQuestion, setCustomQuestion] = useState('')
 
   const handleCustomSubmit = (e: React.FormEvent): void => {
@@ -153,6 +161,60 @@ export const SelectionPopup: React.FC<SelectionPopupProps> = ({ capture, onClose
           <span>Tạo câu hỏi</span>
         </button>
       </div>
+
+      {(onQuoteToChat || onSideQuestion) && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+          {onQuoteToChat && (
+            <button
+              type="button"
+              onClick={onQuoteToChat}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '5px',
+                background: 'var(--bg)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius)',
+                padding: '6px 8px',
+                fontSize: '11px',
+                color: 'var(--text-strong)',
+                cursor: 'pointer'
+              }}
+            >
+              <MessageSquareQuote size={13} style={{ color: 'var(--accent)' }} />
+              <span>Quote vào Chat</span>
+            </button>
+          )}
+          {onSideQuestion && (
+            <button
+              type="button"
+              onClick={() =>
+                onSideQuestion(
+                  customQuestion.trim() || 'Giải thích ngắn gọn nội dung trong vùng ảnh này.'
+                )
+              }
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '5px',
+                background: 'rgba(59, 130, 246, 0.14)',
+                border: '1px solid rgba(59, 130, 246, 0.45)',
+                borderRadius: 'var(--radius)',
+                padding: '6px 8px',
+                fontSize: '11px',
+                fontWeight: 600,
+                color: '#93c5fd',
+                cursor: 'pointer'
+              }}
+            >
+              <MessageCircleQuestion size={13} />
+              <span>Side Question</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Ô nhập câu hỏi tùy chỉnh */}
       <form

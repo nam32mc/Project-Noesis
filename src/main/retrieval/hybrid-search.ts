@@ -19,9 +19,10 @@ export async function retrieveIds(
   workspaceId: string,
   query: string,
   mode: RetrievalMode,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fileId?: string
 ): Promise<number[]> {
-  const fts = mode === 'vector' ? [] : ftsSearch(db, workspaceId, query, SEARCH.ftsTopK)
+  const fts = mode === 'vector' ? [] : ftsSearch(db, workspaceId, query, SEARCH.ftsTopK, fileId)
   if (mode === 'bm25') return fts.slice(0, SEARCH.fuseTopK)
 
   let qv = queryVecCache.get(query)
@@ -31,7 +32,15 @@ export async function retrieveIds(
     queryVecCache.set(query, qv)
   }
 
-  const vec = vecSearch(db, workspaceId, qv, SEARCH.vecTopK, SEARCH.vecOverfetch)
+  const vec = vecSearch(
+    db,
+    workspaceId,
+    qv,
+    SEARCH.vecTopK,
+    SEARCH.vecOverfetch,
+    SEARCH.vecMaxDistance,
+    fileId
+  )
   if (mode === 'vector') return vec.slice(0, SEARCH.fuseTopK)
 
   return rrf([fts, vec], SEARCH.rrfK, SEARCH.fuseTopK, [SEARCH.bm25Weight, SEARCH.vecWeight])

@@ -7,7 +7,8 @@ import type {
   ChatMode,
   SourceRef,
   ChatEvent,
-  AnswerDepth
+  AnswerDepth,
+  SearchScope
 } from '@shared/types'
 import { useWorkspaceStore } from './workspaceStore'
 import { makeThumb } from '../lib/crop'
@@ -19,10 +20,12 @@ interface ChatState {
   isStreaming: boolean
   streamRequestId: string | null
   streamMode: ChatMode | null
+  streamStatus: string | null
   streamText: string
   streamSources: SourceRef[]
   mode: 'rag' | 'socratic' | 'visual'
   depth: AnswerDepth
+  scope: SearchScope
 
   loadSessions: (workspaceId: string) => Promise<void>
   newSession: (workspaceId: string) => Promise<void>
@@ -30,6 +33,7 @@ interface ChatState {
   deleteSession: (sessionId: string) => Promise<void>
   setMode: (mode: 'rag' | 'socratic' | 'visual') => void
   setDepth: (depth: AnswerDepth) => void
+  setScope: (scope: SearchScope) => void
   send: (text: string, reveal?: boolean) => Promise<void>
   sendSnapshot: (
     dataUrl: string,
@@ -52,10 +56,12 @@ export const useChatStore = create<ChatState>()(
       isStreaming: false,
       streamRequestId: null,
       streamMode: null,
+      streamStatus: null,
       streamText: '',
       streamSources: [],
       mode: 'rag',
       depth: 'detailed',
+      scope: 'workspace',
 
       loadSessions: async (workspaceId: string) => {
         try {
@@ -125,6 +131,8 @@ export const useChatStore = create<ChatState>()(
 
       setDepth: (depth) => set({ depth }),
 
+      setScope: (scope) => set({ scope }),
+
       send: async (text: string, reveal = false) => {
         const { activeSessionId, mode, depth } = get()
         const workspace = useWorkspaceStore.getState().workspace
@@ -154,6 +162,7 @@ export const useChatStore = create<ChatState>()(
         set((state) => ({
           messages: [...state.messages, tempUserMsg],
           isStreaming: true,
+          streamStatus: null,
           streamText: '',
           streamSources: []
         }))
@@ -190,17 +199,19 @@ export const useChatStore = create<ChatState>()(
             }
           }
 
+          const effectiveScope: SearchScope = activeContext?.fileId ? get().scope : 'workspace'
           const { requestId } = await ipc('chat:send', {
             sessionId: currentSessionId,
             text,
             mode,
             depth,
+            scope: effectiveScope,
             reveal,
             activeContext
           })
           set({ streamRequestId: requestId, streamMode: mode })
         } catch (err) {
-          set({ isStreaming: false, streamRequestId: null, streamMode: null })
+          set({ isStreaming: false, streamRequestId: null, streamMode: null, streamStatus: null })
           throw err
         }
       },
@@ -251,6 +262,7 @@ export const useChatStore = create<ChatState>()(
         set((state) => ({
           messages: [...state.messages, tempUserMsg],
           isStreaming: true,
+          streamStatus: null,
           streamText: '',
           streamSources: []
         }))
@@ -288,9 +300,14 @@ export const useChatStore = create<ChatState>()(
         if (event.requestId !== streamRequestId) return
         const resolvedMode: ChatMode = streamMode ?? mode
 
-        if (event.type === 'sources') {
+        if (event.type === 'status') {
+          set({ streamStatus: event.text })
+        } else if (event.type === 'sources') {
           set({ streamSources: event.sources })
         } else if (event.type === 'token') {
+          if (get().streamStatus !== null) {
+            set({ streamStatus: null })
+          }
           tokenBuffer += event.text
           if (!flushTimer) {
             flushTimer = setTimeout(() => {
@@ -323,6 +340,7 @@ export const useChatStore = create<ChatState>()(
             isStreaming: false,
             streamRequestId: null,
             streamMode: null,
+            streamStatus: null,
             streamText: '',
             streamSources: []
           })
@@ -353,6 +371,7 @@ export const useChatStore = create<ChatState>()(
             isStreaming: false,
             streamRequestId: null,
             streamMode: null,
+            streamStatus: null,
             streamText: '',
             streamSources: []
           })
@@ -361,18 +380,20 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: 'noesis-chat-mode',
-      version: 3,
+      version: 4,
       migrate: (persisted: unknown, version: number) => {
         const p = (persisted ?? {}) as Partial<{
           mode: 'rag' | 'socratic' | 'visual'
           depth: AnswerDepth
+          scope: SearchScope
         }>
         return {
           mode: version < 3 ? ('rag' as const) : (p.mode ?? ('rag' as const)),
-          depth: p.depth ?? ('detailed' as const)
+          depth: p.depth ?? ('detailed' as const),
+          scope: p.scope ?? ('workspace' as const)
         }
       },
-      partialize: (state) => ({ mode: state.mode, depth: state.depth })
+      partialize: (state) => ({ mode: state.mode, depth: state.depth, scope: state.scope })
     }
   )
 )

@@ -1,7 +1,13 @@
 import { randomUUID } from 'crypto'
 import { basename } from 'path'
 import type { Content } from '@google/genai'
-import type { ChatEvent, ChatMessage, AnswerDepth, ActiveViewerContext } from '@shared/types'
+import type {
+  ChatEvent,
+  ChatMessage,
+  AnswerDepth,
+  ActiveViewerContext,
+  SearchScope
+} from '@shared/types'
 import { extractVisualLesson, buildPreviousLessonSnippet } from '@shared/visual-lesson'
 import { extractVisualSpec, VisualSpecSchema } from '@shared/visual-spec'
 import { getDb } from '../db/connection'
@@ -9,13 +15,19 @@ import {
   countByWorkspace,
   getChunksByPageRange,
   getSampleChunksByFile,
+  getSiblingChunks,
   type ChunkRow
 } from '../db/chunk-repo'
 import { listFilesByWorkspace } from '../db/file-repo'
 import { addMessage } from '../db/chat-repo'
 import { retrieveRows } from '../retrieval/retrieve-rows'
 import { isRerankEnabled } from '../ai/rerank'
-import { condenseQuestion } from '../ai/condense'
+import { condenseQuestion, needsCondense } from '../ai/condense'
+import {
+  parseQuotedInput,
+  mergeWithActiveFileBoost,
+  orderWithSiblings
+} from '../core/rag-helpers'
 import { streamText, streamTextWithTools, type ToolDefinition } from '../ai/generate'
 import { getProvider } from '../ai/client'
 import { buildChitchatSystem, buildSystemPrompt } from '../ai/prompts'
@@ -39,6 +51,7 @@ export interface RagRequest {
   text: string
   mode: 'rag' | 'socratic' | 'visual'
   depth?: AnswerDepth
+  scope?: SearchScope
   reveal: boolean
   activeContext?: ActiveViewerContext
   history: ChatMessage[]
@@ -64,6 +77,22 @@ function buildHarnessTools(hasIndex: boolean, isVisual: boolean): ToolDefinition
           toPage: { type: 'integer', description: 'Trang kết thúc (tối đa fromPage + 2)' }
         },
         required: ['fileName', 'fromPage', 'toPage']
+      }
+    })
+    tools.push({
+      name: 'search_workspace',
+      description:
+        'Tìm kiếm bổ sung trong tài liệu của workspace bằng truy vấn mới khi các đoạn trích ban đầu còn thiếu định nghĩa, ký hiệu hoặc bài liên quan.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Từ khóa hoặc câu hỏi cần tìm thêm' },
+          fileName: {
+            type: 'string',
+            description: 'Tùy chọn: chỉ định tên tệp cần giới hạn tìm kiếm'
+          }
+        },
+        required: ['query']
       }
     })
   }
@@ -109,8 +138,9 @@ export async function runRag(
     }
   }
 
+  const parsedInput = parseQuotedInput(req.text)
   const quickIntent = classifyQuickIntent(
-    req.text,
+    parsedInput.userQuestion,
     lastAssistantMsg,
     wsFiles.map((f) => f.name)
   )
@@ -171,7 +201,7 @@ export async function runRag(
   }
 
   const hasIndex = countByWorkspace(db, req.workspaceId) > 0
-  const isVisual = req.mode === 'visual' && shouldGenerateVisual(req.text)
+  const isVisual = req.mode === 'visual' && shouldGenerateVisual(parsedInput.userQuestion)
   const effectiveMode: 'rag' | 'socratic' | 'visual' = isVisual
     ? 'visual'
     : req.mode === 'visual'
@@ -179,18 +209,67 @@ export async function runRag(
       : req.mode
   const depth: AnswerDepth = req.depth ?? 'detailed'
   const wantK = isLocal ? (isVisual ? 3 : 4) : isVisual ? 6 : 7
+  const activeCtx = req.activeContext
+  const activeDocFile = activeCtx?.fileId ? wsFiles.find((f) => f.id === activeCtx.fileId) : undefined
+  const scope: SearchScope = req.scope === 'active_file' && activeDocFile ? 'active_file' : 'workspace'
 
-  // Lấy câu hỏi độc lập nếu có lịch sử
+  // Lấy câu hỏi độc lập nếu có lịch sử + ngữ cảnh đang mở
   const tCondense = Date.now()
+  const willCondense = req.history.length > 0 && needsCondense(parsedInput.searchQuery)
+  if (willCondense) {
+    emit({ requestId: req.requestId, type: 'status', text: 'Đang phân tích ngữ cảnh câu hỏi...' })
+  }
   const standalone = req.history.length
-    ? await condenseQuestion(req.history, req.text, signal)
-    : req.text
+    ? await condenseQuestion(req.history, parsedInput.searchQuery, signal, activeCtx)
+    : parsedInput.searchQuery
   const condenseMs = req.history.length ? Date.now() - tCondense : 0
 
-  // Truy xuất qua Hybrid search (FTS5 + Vec0 + RRF), tuỳ chọn rerank bằng LLM (W10-T1)
+  // Ưu tiên đúng file nếu người dùng nhắc trực tiếp tên tệp (kể cả khi gõ không dấu)
+  const qNorm = normalizeVietnamese(`${parsedInput.searchQuery} ${standalone}`)
+  const mentionedFiles = wsFiles.filter((f) => {
+    const nameNorm = normalizeVietnamese(f.name)
+    const stemNorm = nameNorm.replace(/\.[^.]+$/, '')
+    return qNorm.includes(nameNorm) || (stemNorm.length >= 4 && qNorm.includes(stemNorm))
+  })
+
+  // Truy xuất qua Hybrid search (FTS5 + Vec0 + RRF), hỗ trợ scope `active_file` và boost file đang mở
   const tRetrieve = Date.now()
-  const rows = hasIndex
-    ? await retrieveRows(db, {
+  let rows: ChunkRow[] = []
+  let activeFileNotice = ''
+
+  if (hasIndex) {
+    if (scope === 'active_file' && activeDocFile) {
+      emit({
+        requestId: req.requestId,
+        type: 'status',
+        text: `Đang tìm trong "${activeDocFile.name}"...`
+      })
+      if (activeDocFile.chunkCount === 0) {
+        if (activeDocFile.status === 'needs_ocr') {
+          activeFileNotice = `[LƯU Ý VỀ TỆP ĐANG MỞ]: Tệp "${activeDocFile.name}" là PDF ảnh quét (cần OCR) nên chưa có dữ liệu văn bản để tra cứu.\n\n`
+        } else {
+          activeFileNotice = `[LƯU Ý VỀ TỆP ĐANG MỞ]: Tệp "${activeDocFile.name}" chưa được lập chỉ mục (hãy bấm Index ở thanh bên trái trước).\n\n`
+        }
+      } else {
+        rows = await retrieveRows(db, {
+          workspaceId: req.workspaceId,
+          query: standalone,
+          mode: 'hybrid',
+          rerank: isRerankEnabled(),
+          finalK: wantK,
+          fileId: activeDocFile.id,
+          signal
+        })
+      }
+    } else {
+      emit({
+        requestId: req.requestId,
+        type: 'status',
+        text: activeDocFile
+          ? `Đang tìm tài liệu (ưu tiên "${activeDocFile.name}")...`
+          : 'Đang tìm trong tài liệu workspace...'
+      })
+      const globalRows = await retrieveRows(db, {
         workspaceId: req.workspaceId,
         query: standalone,
         mode: 'hybrid',
@@ -198,21 +277,30 @@ export async function runRag(
         finalK: wantK,
         signal
       })
-    : []
+
+      if (activeDocFile && activeDocFile.chunkCount > 0 && mentionedFiles.length === 0) {
+        // Probe nhanh trong file đang mở (tái sử dụng queryVecCache -> 0 API call embedding)
+        const activeRows = await retrieveRows(db, {
+          workspaceId: req.workspaceId,
+          query: standalone,
+          mode: 'hybrid',
+          rerank: false,
+          finalK: Math.min(4, wantK),
+          fileId: activeDocFile.id,
+          signal
+        })
+        rows = mergeWithActiveFileBoost(globalRows, activeRows, wantK)
+      } else {
+        rows = globalRows
+      }
+    }
+  }
   const retrieveMs = hasIndex ? Date.now() - tRetrieve : 0
 
-  // Ưu tiên đúng file nếu người dùng nhắc trực tiếp tên tệp (kể cả khi gõ không dấu)
-  const qNorm = normalizeVietnamese(`${req.text} ${standalone}`)
-  const mentionedFiles = wsFiles.filter((f) => {
-    const nameNorm = normalizeVietnamese(f.name)
-    const stemNorm = nameNorm.replace(/\.[^.]+$/, '')
-    return qNorm.includes(nameNorm) || (stemNorm.length >= 4 && qNorm.includes(stemNorm))
-  })
-
   let effectiveRows: ChunkRow[] = rows.slice(0, wantK)
-  let mentionedFileNotice = ''
+  let mentionedFileNotice = activeFileNotice
 
-  if (mentionedFiles.length > 0) {
+  if (mentionedFiles.length > 0 && scope !== 'active_file') {
     const mentionedIds = new Set(mentionedFiles.map((f) => f.id))
     const indexedMentioned = mentionedFiles.filter((f) => f.chunkCount > 0)
 
@@ -249,13 +337,37 @@ export async function runRag(
         return `Tệp "${f.name}" chưa được lập chỉ mục (hãy bấm Index trước).`
       })
     if (unindexedNotes.length > 0) {
-      mentionedFileNotice = `[LƯU Ý VỀ TỆP NGƯỜI DÙNG NHẮC ĐẾN]: ${unindexedNotes.join(' ')} Hãy thông báo rõ tình trạng tệp này cho người dùng (không tự bịa nội dung từ tệp khác).\n\n`
+      mentionedFileNotice += `[LƯU Ý VỀ TỆP NGƯỜI DÙNG NHẮC ĐẾN]: ${unindexedNotes.join(' ')} Hãy thông báo rõ tình trạng tệp này cho người dùng (không tự bịa nội dung từ tệp khác).\n\n`
+    }
+  }
+
+  // Tự nạp trang nguồn nếu người dùng vừa Quote từ 1 trang PDF cụ thể
+  if (parsedInput.quotedFileName && parsedInput.quotedPage && hasIndex) {
+    const qFileNorm = normalizeVietnamese(parsedInput.quotedFileName)
+    const quotedFile = wsFiles.find((f) => {
+      const fn = normalizeVietnamese(f.name)
+      return fn === qFileNorm || fn.includes(qFileNorm)
+    })
+    if (quotedFile && quotedFile.chunkCount > 0) {
+      const quotedPageChunks = getChunksByPageRange(
+        db,
+        quotedFile.id,
+        parsedInput.quotedPage,
+        parsedInput.quotedPage,
+        2
+      )
+      if (quotedPageChunks.length > 0) {
+        const seen = new Set(quotedPageChunks.map((c) => c.id))
+        effectiveRows = [...quotedPageChunks, ...effectiveRows.filter((r) => !seen.has(r.id))].slice(
+          0,
+          wantK
+        )
+      }
     }
   }
 
   // 1) Active Context Auto-Load (0 API call): nếu người dùng hỏi về "trang này / đoạn này",
   // tự động nạp nội dung trang đang mở + trang kế tiếp lên đầu ngữ cảnh.
-  const activeCtx = req.activeContext
   let activeContextNotice = ''
   if (activeCtx?.fileName) {
     activeContextNotice = `[NGỮ CẢNH ĐANG MỞ TRÊN MÀN HÌNH]: Người dùng đang mở tệp "${activeCtx.fileName}"${activeCtx.page ? ` tại trang/slide ${activeCtx.page}` : ''}.\n\n`
@@ -278,15 +390,31 @@ export async function runRag(
     activeContextNotice = `[NGỮ CẢNH ĐANG MỞ TRÊN MÀN HÌNH]: Người dùng đang xem bài giảng tương tác "${activeCtx.lessonTitle || activeCtx.lessonId}".\n\n`
   }
 
-  // 2) Adjacent-Page Expansion (0 API call): với câu hỏi chứng minh / giải bài tập / ví dụ,
-  // tự mở rộng thêm trang p+1 của nguồn top-1 để không bị cắt ngang giữa bài giải.
+  // 2) Sibling Chunk Expansion (0 API call): nối liền chunk kề trước/sau của top-2 nguồn
+  // theo đúng thứ tự chunk_index để không bị đứt ngang định lý/chứng minh/công thức.
+  if (effectiveRows.length > 0) {
+    const siblingBudget = isLocal ? 1 : 2
+    const existingIds = new Set(effectiveRows.map((r) => r.id))
+    const siblingMap = getSiblingChunks(
+      db,
+      effectiveRows.slice(0, 2),
+      siblingBudget,
+      existingIds
+    )
+    if (siblingMap.size > 0) {
+      effectiveRows = orderWithSiblings(effectiveRows, siblingMap, wantK + siblingBudget)
+    }
+  }
+
+  // 3) Adjacent-Page Expansion (0 API call): với câu hỏi chứng minh / giải bài tập / ví dụ,
+  // tự mở rộng thêm trang p+1 của nguồn top-1 nếu vẫn chưa có trong kết quả.
   if (effectiveRows.length > 0 && NEEDS_FULL_DERIVATION_RE.test(qNorm)) {
     const top = effectiveRows[0]
     const nextPageChunks = getChunksByPageRange(db, top.fileId, top.pageEnd + 1, top.pageEnd + 1, 2)
     if (nextPageChunks.length > 0) {
       const seen = new Set(effectiveRows.map((r) => r.id))
       for (const c of nextPageChunks) {
-        if (!seen.has(c.id) && effectiveRows.length < wantK + 2) {
+        if (!seen.has(c.id) && effectiveRows.length < wantK + 3) {
           effectiveRows.push(c)
           seen.add(c.id)
         }
@@ -392,39 +520,89 @@ export async function runRag(
   const allToolCalls = [...turn1.toolCalls]
   let toolStepsUsed = 0
 
-  // Bounded Tool Loop (tối đa 1 bước read_page_range — không bao giờ lặp vô tận hay đốt quota)
-  const readPageCall = turn1.toolCalls.find((tc) => tc.name === 'read_page_range')
-  if (readPageCall && hasIndex && !signal.aborted) {
+  // Bounded Tool Loop (tối đa 1 bước read_page_range hoặc search_workspace — không lặp vô tận hay đốt quota)
+  const retrievalCall = turn1.toolCalls.find(
+    (tc) => tc.name === 'read_page_range' || tc.name === 'search_workspace'
+  )
+  if (retrievalCall && hasIndex && !signal.aborted) {
     toolStepsUsed = 1
-    const reqFileName = String(readPageCall.args.fileName ?? '').trim()
-    const fromPage = Math.max(1, Number(readPageCall.args.fromPage) || 1)
-    const toPage = Math.min(fromPage + 2, Math.max(fromPage, Number(readPageCall.args.toPage) || fromPage))
-    const reqNorm = normalizeVietnamese(reqFileName)
-    const matchedFile =
-      wsFiles.find((f) => {
-        const fn = normalizeVietnamese(f.name)
-        const stem = fn.replace(/\.[^.]+$/, '')
-        return reqNorm && (fn.includes(reqNorm) || reqNorm.includes(stem))
-      }) ??
-      (activeCtx?.fileId ? wsFiles.find((f) => f.id === activeCtx.fileId) : undefined)
+    let extraRows: ChunkRow[] = []
+    let toolLabel = ''
 
-    if (matchedFile) {
-      const extraRows = getChunksByPageRange(db, matchedFile.id, fromPage, toPage, 6)
-      const seenIds = new Set(effectiveRows.map((r) => r.id))
-      const added: ChunkRow[] = []
-      for (const r of extraRows) {
-        if (!seenIds.has(r.id)) {
-          effectiveRows.push(r)
-          seenIds.add(r.id)
-          added.push(r)
-        }
+    if (retrievalCall.name === 'read_page_range') {
+      const reqFileName = String(retrievalCall.args.fileName ?? '').trim()
+      const fromPage = Math.max(1, Number(retrievalCall.args.fromPage) || 1)
+      const toPage = Math.min(
+        fromPage + 2,
+        Math.max(fromPage, Number(retrievalCall.args.toPage) || fromPage)
+      )
+      const reqNorm = normalizeVietnamese(reqFileName)
+      const matchedFile =
+        wsFiles.find((f) => {
+          const fn = normalizeVietnamese(f.name)
+          const stem = fn.replace(/\.[^.]+$/, '')
+          return reqNorm && (fn.includes(reqNorm) || reqNorm.includes(stem))
+        }) ??
+        (activeCtx?.fileId ? wsFiles.find((f) => f.id === activeCtx.fileId) : undefined)
+
+      if (matchedFile) {
+        toolLabel = `read_page_range("${matchedFile.name}", trang ${fromPage}..${toPage})`
+        emit({
+          requestId: req.requestId,
+          type: 'status',
+          text: `AI đang đọc thêm ${matchedFile.name} (trang ${fromPage}–${toPage})...`
+        })
+        extraRows = getChunksByPageRange(db, matchedFile.id, fromPage, toPage, 6)
       }
+    } else {
+      const subQuery = String(retrievalCall.args.query ?? '').trim() || parsedInput.userQuestion
+      const reqFileName = String(retrievalCall.args.fileName ?? '').trim()
+      const reqNorm = normalizeVietnamese(reqFileName)
+      const targetFile = reqNorm
+        ? wsFiles.find((f) => {
+            const fn = normalizeVietnamese(f.name)
+            const stem = fn.replace(/\.[^.]+$/, '')
+            return fn.includes(reqNorm) || reqNorm.includes(stem)
+          })
+        : scope === 'active_file' && activeDocFile
+          ? activeDocFile
+          : undefined
+
+      toolLabel = `search_workspace("${subQuery}"${targetFile ? `, "${targetFile.name}"` : ''})`
+      emit({
+        requestId: req.requestId,
+        type: 'status',
+        text: `AI đang tra cứu thêm: "${subQuery.slice(0, 48)}"...`
+      })
+      extraRows = await retrieveRows(db, {
+        workspaceId: req.workspaceId,
+        query: subQuery,
+        mode: 'hybrid',
+        rerank: false,
+        finalK: 4,
+        fileId: targetFile?.id,
+        signal
+      })
+    }
+
+    const seenIds = new Set(effectiveRows.map((r) => r.id))
+    const added: ChunkRow[] = []
+    for (const r of extraRows) {
+      if (!seenIds.has(r.id)) {
+        effectiveRows.push(r)
+        seenIds.add(r.id)
+        added.push(r)
+      }
+    }
+
+    if (toolLabel && (added.length > 0 || !turn1.text.trim())) {
+      let extraBlock = 'Không có đoạn tài liệu mới ngoài các nguồn [C1..Cn] đã cung cấp.'
       if (added.length > 0) {
         const startIdx = sources.length
         const newRefs = added.map((r, i) => toSourceRef(r, `C${startIdx + i + 1}`))
         sources.push(...newRefs)
         emit({ requestId: req.requestId, type: 'sources', sources })
-        const extraBlock = buildContextBlock(
+        extraBlock = buildContextBlock(
           added.map((r, i) => ({
             ref: `C${startIdx + i + 1}`,
             fileName: basename(r.relPath),
@@ -432,35 +610,36 @@ export async function runRag(
             content: r.content
           }))
         )
-        const followContents: Content[] = [
-          ...contents,
-          ...(turn1.text.trim() ? [{ role: 'model' as const, parts: [{ text: turn1.text }] }] : []),
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `Kết quả công cụ read_page_range("${matchedFile.name}", trang ${fromPage}..${toPage}):\n${extraBlock}\n\nHãy hoàn thiện câu trả lời đầy đủ dựa trên ngữ cảnh mới này.`
-              }
-            ]
-          }
-        ]
-        const turn2 = await streamTextWithTools(
-          {
-            system,
-            contents: followContents,
-            temperature: depth === 'detailed' || isVisual ? 0.3 : 0.2,
-            maxTokens: !isLocal ? (isVisual || depth === 'detailed' ? 8192 : 4096) : undefined,
-            tools: isVisual ? harnessTools.filter((t) => t.name === 'render_visual') : undefined
-          },
-          (t) => {
-            if (firstTokenMs === null) firstTokenMs = Date.now() - t0
-            emit({ requestId: req.requestId, type: 'token', text: t })
-          },
-          signal
-        )
-        full = turn1.text.trim() ? `${turn1.text}\n\n${turn2.text}` : turn2.text
-        allToolCalls.push(...turn2.toolCalls)
       }
+
+      const followContents: Content[] = [
+        ...contents,
+        ...(turn1.text.trim() ? [{ role: 'model' as const, parts: [{ text: turn1.text }] }] : []),
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Kết quả công cụ ${toolLabel}:\n${extraBlock}\n\nHãy hoàn thiện câu trả lời đầy đủ dựa trên ngữ cảnh hiện có.`
+            }
+          ]
+        }
+      ]
+      const turn2 = await streamTextWithTools(
+        {
+          system,
+          contents: followContents,
+          temperature: depth === 'detailed' || isVisual ? 0.3 : 0.2,
+          maxTokens: !isLocal ? (isVisual || depth === 'detailed' ? 8192 : 4096) : undefined,
+          tools: isVisual ? harnessTools.filter((t) => t.name === 'render_visual') : undefined
+        },
+        (t) => {
+          if (firstTokenMs === null) firstTokenMs = Date.now() - t0
+          emit({ requestId: req.requestId, type: 'token', text: t })
+        },
+        signal
+      )
+      full = turn1.text.trim() ? `${turn1.text}\n\n${turn2.text}` : turn2.text
+      allToolCalls.push(...turn2.toolCalls)
     }
   }
 

@@ -16,6 +16,7 @@ export type FileExt = 'pdf' | 'docx' | 'pptx'
 export type FileStatus = 'pending' | 'indexing' | 'indexed' | 'error' | 'needs_ocr'
 export type ChatMode = 'rag' | 'socratic' | 'visual' | 'snapshot'
 export type AnswerDepth = 'concise' | 'balanced' | 'detailed'
+export type SearchScope = 'workspace' | 'active_file'
 export type RetrievalMode = 'bm25' | 'vector' | 'hybrid'
 export type ApiProvider = 'gemini' | 'local' | 'openrouter'
 
@@ -157,6 +158,7 @@ export interface AppError {
 export type Result<T> = { ok: true; data: T } | { ok: false; error: AppError }
 
 export type ChatEvent =
+  | { requestId: string; type: 'status'; text: string }
   | { requestId: string; type: 'sources'; sources: SourceRef[] }
   | { requestId: string; type: 'token'; text: string }
   | { requestId: string; type: 'done'; messageId: string; finalText: string }

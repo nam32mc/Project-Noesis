@@ -32,9 +32,9 @@ export const SEARCH = {
   rrfK: 60,
   fuseTopK: 12,
   finalTopK: 5,
-  vecMaxDistance: 0.55,
-  bm25Weight: 0.7,
-  vecWeight: 0.3
+  vecMaxDistance: 0.65,
+  bm25Weight: 0.45,
+  vecWeight: 0.55
 } as const
 export const EMBED_BATCH = 16
 export const HISTORY_MESSAGES = 6

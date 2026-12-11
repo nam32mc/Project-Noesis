@@ -68,6 +68,7 @@ export function registerChatIpc(): void {
       text: z.string().min(1),
       mode: z.enum(['rag', 'socratic', 'visual']),
       depth: z.enum(['concise', 'balanced', 'detailed']).optional(),
+      scope: z.enum(['workspace', 'active_file']).optional(),
       reveal: z.boolean().optional(),
       activeContext: z
         .object({
@@ -112,6 +113,7 @@ export function registerChatIpc(): void {
           text: req.text,
           mode: req.mode,
           depth: req.depth ?? 'detailed',
+          scope: req.scope ?? 'workspace',
           reveal: !!req.reveal,
           activeContext: req.activeContext,
           history

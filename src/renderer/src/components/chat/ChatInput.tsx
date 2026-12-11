@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, forwardRef, useImperativeHandle } from 'react'
-import { Send, Square, GraduationCap, MessageSquare, Sparkles, X, Image as ImageIcon } from 'lucide-react'
+import { Send, Square, GraduationCap, MessageSquare, Sparkles, X, Image as ImageIcon, FileText } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useSideQuestionStore } from '../../stores/sideQuestionStore'
@@ -23,7 +23,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
   const setMode = useChatStore((s) => s.setMode)
   const depth = useChatStore((s) => s.depth)
   const setDepth = useChatStore((s) => s.setDepth)
+  const scope = useChatStore((s) => s.scope)
+  const setScope = useChatStore((s) => s.setScope)
   const workspace = useWorkspaceStore((s) => s.workspace)
+  const activeFileId = useWorkspaceStore((s) => s.activeFileId)
+  const files = useWorkspaceStore((s) => s.files)
+  const filePages = useWorkspaceStore((s) => s.filePages)
   const pendingQuote = useSideQuestionStore((s) => s.pendingQuote)
   const clearPendingQuote = useSideQuestionStore((s) => s.clearPendingQuote)
   const sendSnapshot = useChatStore((s) => s.sendSnapshot)
@@ -85,6 +90,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
 
   // Khoá ô nhập khi đang stream — chỉ còn nút Dừng (plan W9-T3 dòng 14)
   const disabled = !workspace || isStreaming
+  const activeDocFile =
+    activeFileId && !activeFileId.startsWith('lesson:')
+      ? files.find((f) => f.id === activeFileId)
+      : undefined
+  const activeDocPage = activeDocFile ? filePages[activeDocFile.id] : undefined
 
   return (
     <div
@@ -97,6 +107,95 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(({ onSend }
         gap: '8px'
       }}
     >
+      {/* Active Context Chip & Search Scope Toggle */}
+      {activeDocFile && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            padding: '4px 8px',
+            background: 'var(--bg)',
+            border: '1px solid var(--border)',
+            borderRadius: '6px',
+            fontSize: '11px'
+          }}
+        >
+          <div
+            title={`Đang mở: ${activeDocFile.name}${activeDocPage ? ` · Trang ${activeDocPage}` : ''}`}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              minWidth: 0,
+              color: 'var(--text-muted)'
+            }}
+          >
+            <FileText size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                color: 'var(--text)'
+              }}
+            >
+              {activeDocFile.name}
+            </span>
+            {activeDocPage ? <span style={{ flexShrink: 0 }}>· Tr.{activeDocPage}</span> : null}
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '2px',
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border)',
+              borderRadius: '5px',
+              padding: '1px',
+              flexShrink: 0
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setScope('active_file')}
+              title="Chỉ tìm và trả lời trong tài liệu đang mở"
+              style={{
+                padding: '1px 7px',
+                fontSize: '10.5px',
+                borderRadius: '4px',
+                border: 'none',
+                background: scope === 'active_file' ? 'var(--accent)' : 'transparent',
+                color: scope === 'active_file' ? '#ffffff' : 'var(--text-muted)',
+                fontWeight: scope === 'active_file' ? 600 : 400,
+                cursor: 'pointer'
+              }}
+            >
+              File này
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('workspace')}
+              title="Tìm cả thư mục (vẫn tự động ưu tiên tài liệu đang mở)"
+              style={{
+                padding: '1px 7px',
+                fontSize: '10.5px',
+                borderRadius: '4px',
+                border: 'none',
+                background: scope === 'workspace' ? 'var(--bg-active)' : 'transparent',
+                color: scope === 'workspace' ? 'var(--text-strong)' : 'var(--text-muted)',
+                fontWeight: scope === 'workspace' ? 600 : 400,
+                cursor: 'pointer'
+              }}
+            >
+              Cả thư mục
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Mode switcher & Answer depth bar */}
       <div
         style={{

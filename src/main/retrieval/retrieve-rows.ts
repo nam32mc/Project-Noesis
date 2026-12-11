@@ -12,6 +12,7 @@ export interface RetrieveRowsOpts {
   mode?: RetrievalMode // mặc định 'hybrid'
   rerank?: boolean // mặc định TẮT
   finalK?: number // mặc định SEARCH.finalTopK; eval đo MRR truyền SEARCH.fuseTopK
+  fileId?: string // lọc cứng vào 1 file nếu đặt
   signal: AbortSignal
 }
 
@@ -22,7 +23,7 @@ export async function retrieveRows(
 ): Promise<ChunkRow[]> {
   const mode = opts.mode ?? 'hybrid'
   const finalK = opts.finalK ?? SEARCH.finalTopK
-  const ids = await retrieveIds(db, opts.workspaceId, opts.query, mode, opts.signal)
+  const ids = await retrieveIds(db, opts.workspaceId, opts.query, mode, opts.signal, opts.fileId)
   let rows = getChunksByIds(db, ids)
   if (opts.rerank && rows.length > 1) {
     rows = await llmRerank(opts.query, rows, opts.signal)

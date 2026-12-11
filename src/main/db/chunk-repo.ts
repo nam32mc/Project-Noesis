@@ -200,3 +200,50 @@ export function getChunksByPageRange(
     rows.map((r) => r.id)
   )
 }
+
+/**
+ * Lấy tối đa `maxExtra` chunk liền kề (`chunk_index - 1` và `chunk_index + 1` cùng `file_id`)
+ * cho danh sách `seedChunks`, trả về Map từ `seed.id -> ChunkRow[]`.
+ */
+export function getSiblingChunks(
+  db: Database.Database,
+  seedChunks: ChunkRow[],
+  maxExtra: number,
+  excludeIds?: Set<number>
+): Map<number, ChunkRow[]> {
+  const result = new Map<number, ChunkRow[]>()
+  if (maxExtra <= 0 || seedChunks.length === 0) return result
+
+  const seen = new Set<number>(excludeIds ?? [])
+  for (const s of seedChunks) seen.add(s.id)
+
+  const stmt = db.prepare(
+    `SELECT id, chunk_index
+     FROM chunks
+     WHERE file_id = ? AND chunk_index IN (?, ?)
+     ORDER BY chunk_index ASC`
+  )
+
+  let addedCount = 0
+  for (const seed of seedChunks) {
+    if (addedCount >= maxExtra) break
+    const rows = stmt.all(seed.fileId, seed.chunkIndex - 1, seed.chunkIndex + 1) as {
+      id: number
+      chunk_index: number
+    }[]
+    const neededIds: number[] = []
+    for (const r of rows) {
+      if (addedCount >= maxExtra) break
+      if (!seen.has(r.id)) {
+        seen.add(r.id)
+        neededIds.push(r.id)
+        addedCount++
+      }
+    }
+    if (neededIds.length > 0) {
+      result.set(seed.id, getChunksByIds(db, neededIds))
+    }
+  }
+
+  return result
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useCallback } from 'react'
-import { Plus, Trash2, MessageSquare, Bot, HelpCircle } from 'lucide-react'
+import { Plus, Trash2, MessageSquare, Bot, HelpCircle, Loader2 } from 'lucide-react'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useSideQuestionStore, toAnchorBoxRect } from '../../stores/sideQuestionStore'
@@ -19,6 +19,7 @@ export const ChatPanel: React.FC = () => {
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const messages = useChatStore((s) => s.messages)
   const isStreaming = useChatStore((s) => s.isStreaming)
+  const streamStatus = useChatStore((s) => s.streamStatus)
   const streamText = useChatStore((s) => s.streamText)
   const streamSources = useChatStore((s) => s.streamSources)
 
@@ -326,12 +327,44 @@ export const ChatPanel: React.FC = () => {
                       animation: 'blink 0.8s infinite'
                     }}
                   />
+                  {streamStatus && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '3px 9px',
+                        borderRadius: '999px',
+                        background: 'rgba(59, 130, 246, 0.12)',
+                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                        fontSize: '11px',
+                        color: '#93c5fd'
+                      }}
+                    >
+                      <Loader2 size={11} className="animate-spin" />
+                      <span>{streamStatus}</span>
+                    </div>
+                  )}
                 </>
               ) : (
-                <div style={{ color: 'var(--text-muted)', fontSize: '12px', fontStyle: 'italic' }}>
-                  {messages[messages.length - 1]?.mode === 'snapshot'
-                    ? 'Đang đọc ảnh và suy nghĩ...'
-                    : 'Đang tìm kiếm thông tin và suy nghĩ câu trả lời...'}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    color: 'var(--text-muted)',
+                    fontSize: '12px',
+                    fontStyle: 'italic'
+                  }}
+                >
+                  <Loader2 size={13} className="animate-spin" />
+                  <span>
+                    {streamStatus ||
+                      (messages[messages.length - 1]?.mode === 'snapshot'
+                        ? 'Đang đọc ảnh và suy nghĩ...'
+                        : 'Đang tìm kiếm thông tin và suy nghĩ câu trả lời...')}
+                  </span>
                 </div>
               )}
 

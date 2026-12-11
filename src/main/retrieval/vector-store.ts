@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import { SEARCH } from '@shared/constants'
-import { toBuffer } from '../core/vec-math'
+import { cosine, toBuffer } from '../core/vec-math'
 
 export function getVectorTableDim(db: Database.Database): number | null {
   const row = db
@@ -42,11 +42,41 @@ export function vecSearch(
   q: Float32Array,
   limit: number,
   overfetch: number,
-  maxDistance: number = SEARCH.vecMaxDistance
+  maxDistance: number = SEARCH.vecMaxDistance,
+  fileId?: string
 ): number[] {
   const dim = getVectorTableDim(db)
   if (dim !== null && dim !== q.length) {
     return []
+  }
+
+  // Khi lọc cứng theo 1 file cụ thể, tính cosine trực tiếp trên các chunk của file đó
+  // để tránh bẫy vecOverfetch=100 làm file nhỏ bị rớt khỏi top toàn cục.
+  if (fileId) {
+    const fileRows = db
+      .prepare(
+        `SELECT cv.chunk_id, cv.embedding
+         FROM chunk_vectors cv
+         JOIN chunks c ON c.id = cv.chunk_id
+         JOIN files f ON f.id = c.file_id
+         WHERE f.workspace_id = ? AND c.file_id = ?`
+      )
+      .all(workspaceId, fileId) as { chunk_id: number | bigint; embedding: Buffer }[]
+
+    const scored: { id: number; distance: number }[] = []
+    for (const r of fileRows) {
+      const vec = new Float32Array(
+        r.embedding.buffer,
+        r.embedding.byteOffset,
+        Math.floor(r.embedding.byteLength / 4)
+      )
+      const distance = 1 - cosine(q, vec)
+      if (distance <= maxDistance) {
+        scored.push({ id: Number(r.chunk_id), distance })
+      }
+    }
+    scored.sort((a, b) => a.distance - b.distance)
+    return scored.slice(0, limit).map((s) => s.id)
   }
 
   const rows = db
